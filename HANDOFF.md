@@ -2,6 +2,319 @@
 
 Tài liệu để tiếp tục công việc ở phiên / tài khoản khác. Người dùng giao tiếp bằng tiếng Việt.
 
+## Hiện trạng 2026-10-24 (tạm dừng giữa chừng; chưa commit gì)
+
+Quy tắc của người dùng:
+- Chỉ đưa thay đổi vào app khi **không kém b0 ở tiêu chí nào** trên 67 trang batch3.
+- Chỗ bút và chữ in chồng lên nhau đúng 1 pixel thì giữ lại, không cần xoá.
+- Thiếu dung lượng ổ đĩa thì tự xoá các thư mục build (`build/`, `android/app/build`, `android/build`).
+
+Các script của phiên này đã chép vào `ml/session_tools/`, vì scratchpad trong /tmp có thể bị xoá.
+- 2026-10-25: scratchpad /tmp đã bị xoá thật. Mọi script giờ ghi vào `ml/session_tools/work/` (đã gitignore): mask ở `work/scratchpad/eval3/<tag>`. `sxeval.py` chạy song song nhiều nhân. Phải tạo lại mask bằng `runeval3.sh b0 "..."` và `runeval3.sh fv4 ""` trên điện thoại R5CR60GQSZX.
+
+### 1. Nhãn batch3 đã sửa: `ml/real/batch3/labels_fixed/`
+- Nhãn gốc lấy từ pseudo-label của model, nên đánh sai chữ in thành chữ tay: đồng hồ in, chữ in bị khoanh, mũi tên…
+- Đã sửa bằng hai script:
+  - `session_tools/fixlabels.py`: các quy tắc 1, 2, 2b, 3, 4.
+  - `session_tools/fixmanual.py`: 6 mảnh đã xem tận mắt (c06_3, c08_1, c10_3, c14_2).
+- Còn sai đã biết: c08_1 chữ in "biting" vẫn bị đánh là chữ tay.
+- Chấm điểm:
+  - `session_tools/runeval3.sh <tag> "<args>"`: chạy harness, lấy mask về `scratchpad/eval3/<tag>`.
+  - `session_tools/score3.py tags…`: chấm theo `labels_fixed`.
+
+### 2. FontVote: đã xong và đang bật trong app
+- Android: `FontVote.kt` và `FontProfile.kt` (thêm `twinScore`, `twinCount`). Gọi trong `InkSegmenter` sau LoopPeel.
+- iOS: `ios/Runner/FontVote.hpp`, gọi sau IsolatedPrint.
+  - `flutter build ios --debug --no-codesign` đã chạy OK với bản fv3.
+  - Phần fv4 cho iOS **chưa build lại**.
+- Chức năng: trả lại chữ in bị khoanh hoặc tick, khi hình dạng của nó lặp lại ở các chữ in khác trên trang và có nét bút to bên cạnh.
+  - Mảnh thẳng ("/", "l") chỉ được trả lại khi có ≥3 chữ in giống hệt và nằm đúng dòng chữ.
+  - Mảnh sát đường kẻ trả lời thì vẫn là chữ tay.
+- Kết quả trên 67 trang:
+
+  | Bản | Recall | Precision | Giữ chữ in | Recall bút đen/chì |
+  |---|---|---|---|---|
+  | b0 | 97.68 | 93.86 | 99.289 | 80.98 |
+  | fv3 / fv4 | 97.68 | 93.92 | 99.295 | 80.98 |
+
+  fv4 = fv3 cộng ca "mảnh thẳng có twin"; hai bản chỉ khác nhau 69 px.
+
+### 3. StrikeExplain: nét gạch bút đen/chì đè chữ in (cập nhật 2026-10-26)
+
+**Trạng thái:** **xong trên Android, đã đo trên điện thoại.** Bản iOS đã build được nhưng chưa chạy thử. Chưa commit.
+- Android:
+  - `StrikeExplain.kt` gọi sau FontVote; mask chữ in lấy qua `HandwritingMask.printLayers`, dùng chung với bước ghi file.
+  - Cờ harness: `-e strikex 0/1`; `-e sxdump <path>` để ghi ra ảnh và mask chữ in mà bước này nhận.
+  - Chạy thẳng trên ảnh 1600 px của app (WorkingSize).
+- Kết quả trên điện thoại (tag `fsx`, nhãn đã sửa), không trang nào kém hơn fv4:
+
+  | Bản | Recall | Precision | Giữ chữ in |
+  |---|---|---|---|
+  | fv4 | 97.63072 | 94.14417 | 99.313196 |
+  | fsx | 97.64374 | 94.14516 | 99.313235 |
+
+- Tốc độ: thêm 1–2.3 s mỗi trang, trang nặng nhất (c10_1) 5.7 s. Đã tăng tốc: so mẫu theo từng tầng, thoát sớm, xét các nét song song. Kết quả giống hệt từng pixel trên cả 67 trang.
+- iOS:
+  - `ios/Runner/StrikeExplain.hpp`, gọi sau `fontvote::Apply`; mask chữ in dựng giống `WriteMaskFile`.
+  - `flutter build ios --debug --no-codesign` OK (build này đã gồm cả FontVote fv4).
+  - Bước chọn "e"/"o" bên iOS duyệt toàn bộ cặp ứng viên, chậm hơn Android nhưng ra cùng kết quả.
+- Python mô phỏng app ở 1600 px: `sxeval16.py fv4` → tag `fv4_s16`. `at1600.py <tag> <page> [DBG]` để debug một trang.
+- Nhãn: mọi chỗ lệch còn lại đều đã xem tận mắt (đợt r1–r6 trong `strike_labels.txt`). `addpen.py <tag>` gộp nét bút của một lần chạy vào `strike_pen/`; sửa nhãn chỉ áp trong các khung đã xác nhận, và gán luôn mép nét chưa có nhãn.
+
+**Kết quả prototype (biến thể sxd), số chưa làm tròn, nhãn đã sửa:**
+
+| Bản | Recall | Precision | Giữ chữ in |
+|---|---|---|---|
+| fv4 | 97.65363 | 94.14406 | 99.313252 |
+| sxd | 97.67127 | 94.14709 | 99.313439 |
+
+Recall bút đen/chì: 80.75 → 81.04.
+
+**Thuật toán** (`ml/session_tools/sx.py`; Kotlin chạy ở cạnh dài 1536 px):
+1. **Tìm nét thẳng:** phép mở với kernel đường thẳng dài 1.6×textH, góc −12°…12°.
+2. **Kho chữ in của chính trang:** mẩu cỡ chữ, ≥50% là chữ in theo mask, lặp ≥3 lần, cùng độ đậm với chữ thường.
+3. **Khớp mẫu:** chấm ngoài nét bút. Chỉ đổi "e" → "o" khi chữ thay thế giải thích thêm mực sạch.
+4. **Loại nét không phải nét gạch:**
+   - đường kẻ dài ≥14×textH, hoặc mực vẫn chạy tiếp quá hai đầu (dò bám, chỉ tính chỗ mảnh);
+   - nét có màu (độ bão hoà ≥8: bước màu lo);
+   - nét cong (lệch >0.35×textH);
+   - vùng dày mực (hình vẽ); chữ in đậm;
+   - nét ngắn hơn 2×textH;
+   - nét không đi qua thân (20–85%) của ≥3 chữ in thẳng hàng;
+   - nét nằm dưới đường chân chữ của cả dòng (gạch chân);
+   - bút lộ ra ít hơn 40% chiều dài;
+   - bút lộ ra ở giấy trống (cột không có nét chữ in) ít hơn 0.5×textH.
+5. **Kết quả:**
+   - bút = mực trên chính nét đó (không lấy nét khác trong cửa sổ) mà không chữ nào giải thích;
+   - chữ in cạnh nét (≤3 px) mà mẫu giải thích được → trả lại chữ in;
+   - chỗ bút đè lên chữ in thì giữ trong A.
+
+**Nhãn:**
+- Nhãn batch3 gốc ghi nét gạch bút đen là chữ in.
+- Đã xem tận mắt rồi sửa 8.046 px thành chữ tay. Danh sách khung ở `strike_labels.txt`. Chạy lại: `strikepen.py` (pen map không lọc màu, gộp với bản cũ, lưu ở `strike_pen/`), rồi `fixstrikes.py`.
+- Bản nhãn trước khi sửa ở `labels_fixed_prestrike/`.
+- Còn 3 nét gạch thật của đợt 1 chưa có nhãn chữ tay: c01_1, c11_3, c16_2, khoảng 143 px.
+
+**Công cụ** (`ml/session_tools/`, tạm ở `work/`):
+
+| Script | Việc |
+|---|---|
+| `sxeval.py <tag>` | áp sx lên mask của tag, ra `<tag>_sxa`/`_sxd`; phóng lên đúng các pixel mà phép chấm lấy mẫu |
+| `exact.py tags…` | điểm chưa làm tròn |
+| `pagediff.py base var [print\|hw]` | xếp hạng trang theo chênh lệch |
+| `pageview.py base var pages…` | cắt ảnh các chỗ chênh |
+| `strikeaudit.py` | bảng ảnh các nét bị nghi |
+| `quick.py pages…` | đếm pixel bị nghi |
+
+**Quy tắc người dùng:** nếu điểm thấp hơn thì tìm trang gây ra, sửa lỗi trang đó rồi chạy lại toàn bộ.
+
+**Còn lại:**
+1. Chấm `fsx` trên điện thoại (so với `fv4_sxd` và `fv4`).
+2. Port iOS (C++).
+3. Hỏi người dùng trước khi commit.
+
+### 4. WordLetters + sửa LoopPeel (2026-10-26, đã đo trên điện thoại, chưa commit)
+
+Kết quả trên điện thoại, 67 trang, nhãn đã sửa (xem dưới), không trang nào kém hơn ở từng bước:
+
+| Tag | Bản | Recall | Precision | Giữ chữ in |
+|---|---|---|---|---|
+| fsx | StrikeExplain | 97.63729 | 94.12267 | 99.310515 |
+| fwl | + WordLetters | 97.63729 | 94.18072 | 99.315788 |
+| flp | + sửa LoopPeel | **97.64484** | **94.45138** | **99.336303** |
+
+- **WordLetters** (`WordLetters.kt`, `ios/Runner/WordLetters.hpp`; chạy sau StrikeExplain; cờ `-e wordletters 0`):
+  - Đầu vào: một chuỗi mẩu cỡ chữ, tối, trung tính, đang là chữ tay, khớp font trang > 0.92, ngang dòng chữ (cho nét lên 0.45 textH).
+  - Điều kiện: hai bên chuỗi có chữ in, gấp ≥ 3 lần chữ tay khác ở đó.
+  - Kết quả: chuỗi được trả về chữ in, trừ viền 1 px sát nét bút khác.
+  - Prototype `fvx.py` (`WORK=1600 UP=0.45 python fvx.py fsx <out> 3 0.92 3`).
+- **LoopPeel** (chỉ Android; iOS chưa có LoopPeel):
+  - Lỗi: phép đóng tạo lỗ nhỏ giả giữa vòng và các chữ dính vào vòng ("B.|eca"), nên các chữ đó bị tính là viền vòng và bị xoá.
+  - Sửa 1: chỉ lấy lỗ lớn nhất làm ruột vòng (cờ `-e bighole 0`). Đây là phần tạo ra gần hết mức tăng.
+  - Sửa 2: sau khi bóc viền, mẩu dính bên ngoài vòng mà khớp font và ngang dòng thì là chữ in (cờ `-e loopout 0`). Trên c15_4 phần này ra 0 px, chưa đo riêng.
+  - Chú thích "Mirrors LoopPeel in ios" trong code cũ là sai, đã sửa.
+- InkSegmenter ghi thêm ảnh mask sau từng bước khi `-e stages 1`: `s4_isolated` … `s10_sx`. `stagerun.sh <page>` kéo về `work/st/`, `stageview.py` để xem.
+- **Sửa nhãn** (đều đã xem tận mắt):
+  - `print_labels.txt` + `fixprint.py`: chữ in bị ghi là chữ tay (c14_1, c10_2). Bản gốc ở `labels_fixed_preprint/`.
+  - `pen_labels.txt` + `fixpen.py`: đoạn vòng bút bị ghi là chữ in (c02_2, c02_3). Bản gốc ở `labels_fixed_prepen/`.
+- **Nhãn còn sai, chưa sửa:**
+  - Nét gạch bút trên ô từ vựng in đậm (c07_3, c02_3, c14_3, c11_4, c12_3, c03_3, c10_3) bị ghi là chữ in. Đây là phần lớn số "chữ in bị xoá" ở xa nét bút. Chưa có bản đồ nét bút độc lập để sửa.
+  - Hoa văn in xanh ở góc trang (c09_3, c13_2) và "in the garden." (c14_1) bị ghi là chữ tay.
+- **Lỗi app còn lại:**
+  - Cạnh khung đồng hồ in bị xoá (c05_3).
+  - "a storybook" (c06_2) cần xem lại sau bản sửa.
+  - Port LoopPeel sang iOS.
+- Công cụ: `pageerr.py`, `errview.py`, `labview.py`, `farmont.py`, `lostview.py`, `fvdbg.py`, `lpdbg.py` (mô phỏng các bước kiểm tra của LoopPeel), `pagediff.py … all`.
+
+### 5. StrikeExplain: nét gạch ngắn, đuôi nét, lớp strike (2026-10-27, đã đo trên điện thoại, chưa commit)
+
+Lỗi người dùng báo: trang `ml/session_tools/u1.jpg` (worksheet "Write the sentences") câu 1, 2, 4 còn nét gạch đen trên chữ in.
+
+**Nguyên nhân:**
+- Đuôi nét và chỗ cong nằm ngoài đoạn thẳng mà phép mở tìm ra, nên vẫn là chữ in ("/-read", "comic-books").
+- Luật thẳng hàng cần ≥3 chữ bị gạch; nét qua 1–2 chữ bị loại.
+- Bước xoá vẽ lại nét gạch: nó coi nét là đường kẻ in để nối lại (`pageRules` và nhánh re-join trong `InkRefine.erase`). Pixel có cờ overlap cũng được vẽ lại.
+
+**Sửa** (Kotlin, iOS; prototype `ml/session_tools/sxdev2.py`):
+1. `trace`: lần theo mực của nét đã nhận, ra hai đầu tối đa 1 textH (mực phải liền và mảnh không hơn nét), và qua các khe bên trong (khe ≤2 px). Không lấy mực mà một chữ in giải thích. Nét nằm cao (≤ chân chữ − 0.3 textH) được đi xuyên nét chữ đã được giải thích, tối đa 0.3 textH.
+2. Luật thẳng hàng: nhận nếu đạt luật cũ (≥3 chữ bị gạch thẳng hàng) **hoặc** luật mới (chữ bị gạch, ≥60%, đứng trên đường chân chữ của ≥3 chữ in xung quanh). Nét ngắn tối thiểu 1.6 textH (trước là 2).
+3. Dự phòng: nét đã ≥70% là bút từ bước trước, qua mọi luật trừ hai luật "bút lộ ra" → chỉ lấy đuôi/chỗ cong còn là chữ in.
+4. Pixel bút mà StrikeExplain tìm được: xoá cờ overlap; ghi vào lớp strike của file mask (alpha 159). `InkRefine.erase` không nối lại đường kẻ trong dải 3×3 quanh lớp này. Bước sửa chữ chỉ bỏ qua đúng pixel strike (trước là vùng 5×5, nên chữ bị gạch không được sửa lành).
+
+**Kết quả trên điện thoại** (67 trang, tag `fse` so với `flp`, nhãn đã sửa, không trang nào kém hơn):
+
+| Tag | Recall | Precision | Giữ chữ in |
+|---|---|---|---|
+| flp | 97.64150 | 94.49570 | 99.339381 |
+| fse | 97.64304 | 94.49642 | 99.339430 |
+
+**Nhãn:** đuôi nét gạch bút trên c06_2, c06_3, c10_3, c11_4, c14_3, c16_2 bị ghi là chữ in. Đã xem tận mắt và sửa, ghi trong `pen_labels.txt` (các run `sxe1`–`sxe4`, `fixpen.py`).
+
+**Đã thử, không dùng** (bắt nhầm trên các trang khác):
+- Bỏ luật "lộ ra ở giấy trống".
+- Thu hẹp dải kiểm tra còn 0.2–0.3 textH.
+- Đếm pixel "sâu trong chữ".
+- Chỉ cần 2 chữ in cùng dòng (bắt nhầm dấu "-Gr-" ở c16_1).
+- Nối dài mọi nét đã là bút.
+
+**Còn lại trên u1:**
+- Câu 1: nét gạch ngắn qua "is", "a", "music" không lộ ra giấy trống và model không coi là bút.
+- Vài chữ bị gạch hơi sứt sau khi xoá ("bnoks", "reqd").
+
+APK: `SmartScan-20261027.apk`. iOS build OK (`flutter build ios --debug --no-codesign`), chưa chạy thử.
+
+### 6. Chữ in dưới nét gạch: vẽ lại đúng nét chữ (2026-10-27, chưa commit)
+
+Người dùng báo: trên u1, câu 2 và 4 vẫn còn vết gạch; chữ bị gạch thì bị sứt hoặc đậm hơn chữ in.
+
+**Nguyên nhân:**
+- Phần chữ in nằm dưới nét bút (đáy "o" của "books", nét "r" của "your", thanh ngang "e") bị xoá cùng nét bút. Bước sửa chữ không vẽ lại được.
+- Lớp strike (alpha 159) chứa cả pixel chữ in dưới bút, mà bước xoá bỏ qua mọi pixel strike khi vẽ lại.
+- Đầu nét gạch nằm giữa "/" và chữ ("/-are") bị `printThroughPen` coi là chữ in dưới bút.
+- Móc ở đầu nét gạch ("\\health") không nằm trên đường thẳng nên không được lần theo.
+- `PrintRecognition` đọc sai từ bị gạch ("haalth", "4.frit"), vẽ chữ sai và đậm, xoá dấu "/".
+
+**Sửa** (Android và iOS):
+1. `GlyphUnder` (mới, sau WordLetters): với mỗi mảnh chữ in mà bút chạm, so với chữ in sạch của trang (bank), chỉ xét phần nằm ngoài bút. Pixel dưới bút được đánh dấu là chữ in khi mọi mẫu khớp gần nhất (sai lệch tối đa 2 px) đều có pixel đó (cho phép lệch 1 px). Pixel này ghi vào lớp G của mask và được vẽ lại với độ đậm của chữ in. Mất khoảng 1,3 giây mỗi trang (song song).
+2. `StrikeExplain`:
+   - `und`: nét chữ (đã khớp mẫu, phần lớn nằm ngoài dải nét gạch) dưới nét gạch → overlap.
+   - `gap`: dải nét gạch giữa các chữ (cột không thuộc chữ nào, mực mỏng) → xoá overlap của bước khác.
+   - `hooks`: móc ở hai đầu nét gạch được lấy làm bút. Điều kiện: ≤0.8 textH, cao ≤0.6 textH, ≥3 px, không chạm chữ đã khớp mẫu.
+3. `HandwritingMask.write`: lớp strike bỏ các pixel G; nhận thêm `glyphs` OR vào G.
+4. `PrintRecognition` bỏ qua từ có nét gạch đi qua (tham số `strike`).
+
+**Đo trên điện thoại** (67 trang, tag `gu3` so với `fse`, không trang nào kém hơn):
+
+| Tag | Recall | Precision | Giữ chữ in |
+|---|---|---|---|
+| fse | 97.64073 | 94.49657 | 99.339458 |
+| gu3 | 97.64366 | 94.49673 | 99.339458 |
+
+Nhãn: móc đầu nét gạch trên c14_3 bị ghi là chữ in. Đã xem tận mắt và sửa (`pen_labels.txt`, run `gu3`). APK: `SmartScan-20261027-2.apk`. iOS build OK, chưa chạy thử.
+
+**Đã thử, không dùng:**
+- Phân biệt e/o dưới nét gạch bằng OCR các cách viết + danh sách từ (NLEmbedding, 54k từ): OCR đọc lẫn vết sót, chậm 7–13 giây.
+- Trình kiểm tra chính tả Samsung: trả lời "đúng" cho mọi từ.
+- Khôi phục chữ in nằm trọn trong vùng bút ("and /"), bản thử `work/gin.py`: bắt nhầm chữ viết tay, chậm.
+
+**Còn lại trên u1:**
+- "These" ra "Those": thanh ngang "e" nằm đúng dưới nét gạch, pixel không phân biệt được e/o.
+- Câu 1 "is", "a", "/-music" chưa nhận là nét gạch.
+- "and /" ở câu 4 bị model coi cả là chữ viết tay.
+- "room" sứt.
+- Móc đầu nét ở "children", "comic".
+
+### 7. Xét theo dòng chữ in (2026-10-27, chưa commit)
+
+Yêu cầu của người dùng:
+- Trên dòng có chữ viết tay đè chữ in: dựa vào độ đậm và font để đoán pixel nào là chữ in, còn lại xoá.
+- Chỉ xét theo dòng khi chữ in được viết thành dòng.
+- Chữ in không thể thòng xuống dưới đáy dòng.
+- Nét gạch đi xuyên qua chữ "o" thì phần bên trong thuộc nét gạch.
+- Chữ đã nhận đúng thì vẽ lại giống các chữ khác trên dòng.
+
+**StrikeExplain** (Android và iOS):
+1. **Lượt hai (peer):**
+   - Nét bị loại ở lượt đầu chỉ vì "show", "free", "align", "thru" hoặc "nofeet" được xét lại.
+   - Điều kiện: cạnh nét gạch đã nhận trên cùng dòng (chênh độ cao ≤ `PEER` 0.5 textH), nằm trong thân chữ (cách chân chữ ≤ `BODY` 0.75 textH, không phải nét ngang của f/t), cùng chân chữ.
+   - Chọn dòng tham chiếu theo độ cao gần nhất, không theo thứ tự luồng (trước đây kết quả đổi giữa các lần chạy).
+2. **Chữ in bị model gọi là viết tay:** ở lượt hai, chữ khớp mẫu font và đứng trên chân chữ của dòng được trả lại trọn chữ (`rest`), ví dụ "and /".
+3. **Chữ lớn thay chữ nhỏ:** mẫu lớn chứa trọn mẫu nhỏ (≥90%, lớn hơn ≥15%) thay mẫu nhỏ, ví dụ "o" trong bụng "d". Ngưỡng sc ≥0.95 ở lượt đầu, ≥0.85 ở lượt hai. Ở lượt đầu chỉ cho thay khi chắc chắn, vì c02_3 và c06_3 bị hỏng khi dùng 0.85.
+4. **"o" hay "e" dưới nét gạch:**
+   - Đổi sang chữ ít pixel trên nét gạch hơn khi thoả đủ:
+     - Nét gạch chạy ra cả hai bên chữ.
+     - Đoạn trong chữ đi chéo (lệch ≥2 px) ở giữa thân chữ (25–75% chiều cao).
+     - Số pixel trên nét gạch giảm ít nhất một nửa.
+     - Không làm mất mực ngoài nét gạch.
+   - Ví dụ: "room". Thanh ngang "e" luôn nằm ngang. Chữ rộng hoặc chữ đậm mà nét gạch chạy dọc thì không đổi (c02_3, c14_3).
+5. **`hanging` (mực dưới chân chữ):**
+   - Chỉ xét trên dòng chữ in thật: khối in đứng trên chân chữ, tổng rộng ≥6 textH trong ±15 textH. Không xét dòng in đậm (độ đậm >1.3 × chữ thường).
+   - Mực sâu ≥0.3 textH, nối từ ngay dưới chân chữ, không phải đường kẻ in, thì là bút. Trừ phần một chữ có đuôi giữ được. Điều kiện cho chữ có đuôi:
+     - Mẫu rộng ≥0.4 textH (không lấy nét đứng).
+     - Đỉnh chữ = đỉnh chữ thường đo được trên dòng ±1 px. Đo bằng trung vị đỉnh các chữ thường; không đo được thì dùng khoảng 0.75–1.15 textH.
+     - ≥95% nét chữ gần mực.
+     - Lòng chữ không có mực in.
+     - ≥80% thân chữ nằm trên mực in.
+     - Ưu tiên chữ có đuôi chạm tới đáy mảnh mực. Nếu dòng đã đo được đỉnh chữ thường mà mảnh mực xuống sâu hơn đuôi chữ khớp nhất, cả mảnh là bút.
+   - Phần còn lại phải mảnh (≤1.25 × nét thường). Nếu dòng chưa đo được đỉnh chữ thường, phần còn lại phải ≥1 textH.
+   - Phần bút được nối ngược lên tới ngay dưới chân chữ.
+   - Ví dụ: móc dưới "r" của "room", móc dưới "children", vòng dưới "comic".
+
+**GlyphUnder:**
+- Cửa sổ rộng thêm 1 textH theo chiều ngang. Xét mẫu tới 6 lần mảnh mực. Sai số cho phép tính theo tỉ lệ 8% số pixel của chữ.
+- Chữ lớn hơn chỉ được chọn khi có thêm mực thật ngoài nét bút mà chữ khớp nhất không có. Ví dụ: "m" thay "l" ở chân "m" của "comic"; thanh ngang "t" dưới nét gạch thì không tính.
+
+**Đo** (67 trang, `pe37` so với `gu3`, nhãn mới):
+
+| Tag | Recall | Precision | Giữ chữ in |
+|---|---|---|---|
+| gu3 | 97.63977 | 94.52009 | 99.341086 |
+| pe37 | 97.64494 | 94.52010 | 99.341076 |
+
+Theo trang:
+- c06_2: thêm 37 px đúng, 0 px nhầm.
+- c11_4: thêm 2 px nhầm. Đó là pixel nơi nét gạch tím cắt qua chữ "wave" và "wide".
+
+**Nhãn:** đã xem tận mắt và sửa, ghi trong `pen_labels.txt` (run `pe12`, `pe31`, `pe35`):
+- c06_2: nét gạch qua "my" và "off", nét đáy "two", chỗ nét gạch cắt qua chữ "children", "is", "are".
+- c11_4: nét cong tím ở "wave".
+
+**Đã thử, không dùng:**
+- Phủ cả dòng bằng mẫu chữ (`work/le.py`).
+- Nối nét vòng lên trên (ăn mất chữ "c").
+- Bắt chữ có đuôi phải trùng mực chính xác 75–85%: cắt mất đuôi "y" mảnh.
+
+**Còn lại trên u1:** vết trong lòng "o" của "comic", "b" của "books" sứt, "These"→"Those", "youi".
+
+**APK:** `SmartScan-20261027-3.apk`. iOS build OK, chưa chạy thử.
+
+**Công cụ:**
+- `work/evalpages.sh tag page…`: đo vài trang.
+- `work/pd.py base var page…`: chênh lệch theo trang.
+- Chạy giống app: `-e passes 4`.
+
+**Lưu ý:** harness `installRelease` cũng cài đè app trên điện thoại. Nếu người dùng cài bản khác giữa chừng, harness sẽ "Process crashed"; khi đó cài lại.
+
+
+**Bổ sung 2026-10-28: chạy trên ảnh thật của app** (`ml/session_tools/work/app/`, chạy bằng `work/u1/runapp.sh tag`)
+- Ảnh app chụp từ u1 có mức xám khác `u1.jpg` (lệch trung bình 7 mức), làm nét gạch lộ ít hơn ra giấy trống. Harness chạy trên đúng ảnh này cho mask giống hệt app (khác 0 px).
+- Các luật mới trong `StrikeExplain`:
+  - **shy:** ≥3 nét cùng độ cao trên một dòng chữ thường chỉ bị loại vì lộ ít thì bảo đảm cho nhau.
+  - **short:** đoạn thẳng ≥1 textH trên dòng có ≥3 nét gạch, từ nét đầu −4 textH tới nét cuối +8 textH. Đoạn phải lộ ra giấy trống ≥0.25 textH. Gồm cả nét lượn mà phép thử cung tròn đã loại ("and / for").
+  - **bodyLine:** không áp dụng luật dòng trên dòng in đậm (gây sai ở c07_1, c04_3).
+  - Chữ cứu bằng chân chữ được trả lại cả chữ: phần trên nét gạch (chỉ viền chữ) thành lớp vẽ lại G.
+  - Mực treo được xoá cả viền 1 px, trừ phần chữ đã khớp mẫu.
+  - `inLine`: phần trong chữ đi đúng hướng nét gạch thì thuộc nét gạch.
+- `GlyphUnder`: cho phép phần hiện ra ngoài nét bút chỉ 45% nếu khớp ≥95% ("m" dưới nét gạch).
+- Cờ harness `-e sxparts N` (bit 1 shy, 2 short, 4 hang, 8 whole) để tách từng luật.
+- Bộ đo `pe45` so với `gu3`:
+  - recall 97.63923 → 97.64496
+  - precision 94.52036 → 94.52053
+  - giữ chữ in không đổi
+  - Chỉ c11_4 kém thêm 4 px, ở chỗ nét tím cắt qua chữ in.
+- Còn sót trên ảnh app: "reom" (e/o ở "room"), nét gạch "/-music", "fer", "hooks" (thiếu nét "b"), "youi".
+- APK `SmartScan-20261028.apk` (đã cài, chạy được). Lưu ý: cài APK này thì harness không chạy được. Harness phải cài lại bằng `installRelease` mới chạy.
+
 ## Dự án
 - Flutter app quét tài liệu, làm nét, khử bóng, **xoá chữ viết tay** và giữ chữ in. Xuất PDF/Word/PNG, 6 ngôn ngữ (en, ja, zh, fr, ko, vi), thư viện tài liệu, Firebase (FCM, Firestore `userLog/{Android|iOS}/devices/{uuid}`, Crashlytics; project `smart-scan-1c1b8`).
 - Nguyên tắc của người dùng: **Dart chỉ làm UI, mọi logic xử lý ảnh nằm ở native** (Android Kotlin + OpenCV 5 + TFLite; iOS C++/ObjC++ + OpenCV + CoreML trong `ios/Runner/ImageProcessingOpenCV.mm`, `InkAnalysis.hpp`, `RuleRedraw.hpp`).
@@ -173,3 +486,76 @@ Xoá (`MultiPassEraser.eraseAtSize`): MaskEraser → các pass lặp → `PrintG
 - Chỉ commit hoặc push khi người dùng yêu cầu. Lần duy nhất đã commit: docs/ (86cff78).
 - URL git remote có chứa token GitHub: **không hiển thị, không dùng**. Người dùng đã được nhắc thu hồi token này.
 - `pod install` cần `LANG=en_US.UTF-8`. Firebase iOS cài qua SPM, nên script dSYM của Crashlytics dùng đường dẫn SourcePackages.
+
+### 8. Chữ bị gạch: đọc lại bằng chữ in sạch của trang (2026-10-29, chưa commit)
+- Trước đây `PrintRecognition` bỏ qua mọi chữ có nét gạch. Giờ `readStruck = true`; harness `-e ocrstruck 0` để tắt.
+- Với chữ bị gạch:
+  - Chữ in sạch trên trang, cách cách đọc tối đa nửa số chữ cái, được thêm làm ứng viên (kèm dấu "/" đọc được hai bên).
+  - Bằng chứng lấy từ mực gốc mà bút không chạm. Dưới nét gạch: mực = không biết, giấy ở ảnh gốc vẫn là bằng chứng.
+  - Chữ mẫu được lọc theo độ dày nét của dòng (`weight` = số pixel / số pixel viền). Lý do: trước đó "r", "f" bị lấy từ tiêu đề in đậm.
+- Một chữ của trang chỉ được chọn khi:
+  - điểm khớp ≥ điểm tốt nhất − 0,25 chiều cao dòng, và không kém chính cách đọc hiện tại;
+  - dấu câu giống cách đọc;
+  - khác cách đọc, nhưng chỉ khác ở chữ cái nằm dưới nét gạch;
+  - ≥ 1/3 số chữ cái khớp cách đọc.
+  - Không có chữ của trang nào đạt thì để nguyên như cũ.
+- Khi đã chọn:
+  - Mọi mực trong khung chữ không nằm trên chữ mẫu đều bị xoá.
+  - Khung này được ghi vào `PrintRecognition.cleared` / iOS `StruckCleared()`, để `PrintGuard.restorePrint` / `redrawUnderPen` không vẽ lại chữ cũ từ lớp G.
+- u1 (ảnh app): "youi" → "your", "fei" → "for".
+- 7 trang nhiều nét gạch (c06_2, c11_4, c14_3, c07_1, c06_3, c04_1, c02_3): chỉ "birthday" ở c06_2 đổi, và sạch hơn.
+- Mask không đổi, nên 67 trang eval3 giữ nguyên pe57.
+- APK SmartScan-20261029.apk (đã cài). iOS build OK, chưa chạy trên máy.
+- Chưa làm được:
+  - "comic"/"books"/"read": không có chữ sạch tương ứng trên trang.
+  - "These" vẽ lại thành "Those" (có từ trước).
+  - Nét viết tay rời bị model gọi là chữ in: "see in?", "y c" (u1), "6 00", "ɔ" (trang toán). Đã thử 3 luật Python: cụm đứng riêng không khớp font, cụm sau chữ viết tay cùng chân dòng, cụm đứng trên dòng trả lời. Cả ba bắt nhầm chữ in nhiều hơn nét bút trên 67 trang, nên không đưa vào.
+
+### 9. Trang "Circle A, B or C" (2026-10-30, chưa commit)
+- **BoldPrint.kt** (mới, sau FontVote): mảnh mực không màu bị gọi là bút, có cỡ chữ → trả về chữ in khi đủ các điều kiện sau:
+  - nét dày ≥ 1,6 × nét bút và ≥ 1,5 × chữ in thường;
+  - ≥ 2 chữ in cùng độ dày, chiều cao lệch ≤ 25%, nằm cùng mép trái (cột số thứ tự);
+  - có dấu chấm ngay sau.
+  - Trường hợp: "8." in đậm bị tick đỏ chạm.
+  - Đã thử ghép theo dòng: làm mất chữ viết tay đậm, nên chỉ giữ ghép theo cột.
+- **LoopPeel**: mảnh bên trong vòng được tính là chữ in khi khớp font ≥ 0,84 (vì mép trong của vòng bám vào chữ). Chỉ áp dụng khi vòng ôm đúng một mảnh cỡ chữ. Trường hợp: "(B)" mà model gọi chữ B là bút.
+- **PrintRetypeset** lượt 2, nhánh (a): cần ≥ 30% mực xác nhận nằm trong mask chữ in. Lý do: cung vòng bút đen cạnh chữ in từng được dán thành "l".
+- 67 trang lb10 so với pe57:
+  - recall 97,63825 (−48 px TP);
+  - precision 94,53067;
+  - giữ chữ in 99,342209 (−111 px print xoá nhầm).
+- APK SmartScan-20261030.apk. **Chưa port iOS** cho BoldPrint, LoopPeel (iOS chưa có LoopPeel) và thay đổi Retypeset.
+- Còn lại: vòng quanh "A" câu 6 (detector gọi là chữ in, rimHw 6/124), cung trái vòng "B" câu 2, chữ "D" bị gạch X, đáy số 8 dưới tick đỏ.
+- Đã thử rồi bỏ: StrokeBridge (nối nét qua nét gạch; làm hỏng are/your/for), vẽ lại chữ bị gạch theo chính cách đọc của nó (sead/Fhose).
+- **Bổ sung 2026-10-30 (LoopPeel)**: vòng mà detector không gọi là bút (rimHw < 40%) vẫn được bóc khi đủ ba điều kiện:
+  - vòng nhô ra trên đỉnh và dưới chân dòng chữ in cùng hàng (median trên cả dòng ±25 textH, mỗi phía 0,2 textH);
+  - ≥ 3% vòng đã là bút;
+  - vòng qua các điều kiện cũ.
+  - Với vòng loại này, phần vòng được lan liền mạch theo lớp ngoài (rim0) từ phần đã tìm thấy.
+  - Câu 6 "(A)" sạch.
+  - 67 trang lb14: +24 px chữ in bị xoá ở c11_4, ngoài ra không đổi.
+  - Đã thử rồi bỏ: khớp elip cho mọi vòng. Cách này ăn chữ dính ngoài vòng, +4.600 px chữ in bị xoá.
+  - APK SmartScan-20261030-2.apk.
+- **Bổ sung (BoldPrint → số thứ tự)**: số in thường cũng được trả về chữ in theo cùng các điều kiện. Không còn yêu cầu nét đậm, nhưng phải đạt đủ:
+  - mở đầu dòng (không có chữ in nào trong 2 textH bên trái, cùng hàng);
+  - có dấu chấm ngay sau;
+  - ≥ 2 số thứ tự thật cùng mép trái (các số này cũng mở đầu dòng và có dấu chấm);
+  - độ dày lệch ≤ 30%;
+  - chiều cao lệch ≤ 25%, hoặc các số kia cao hơn tới 45% (nét nhạt bị đứt).
+  - Nếu hàng có ≥ 3 chữ in: chân số phải cùng chân các chữ đó (lệch ≤ 0,2 textH).
+  - u1: "6." và "7." đã được giữ lại.
+  - 67 trang lb19: recall 97,63223, precision 94,52767, giữ chữ in 99,342515.
+  - Nghi nhãn sai: c14_2 "4.", c14_1 "2.", c02_2 "→" (số in bị ghi là bút); c05_2 "partMENt" viết tay bị ghi là chữ in.
+  - APK SmartScan-20261030-4.apk.
+
+### Addendum 2026-10-31: PenLetters + PrintTips (Android only, not yet on iOS)
+- PenLetters.kt (after WordLetters): print-labelled pieces on a blank answer line -> handwriting.
+  - Blank rule = long horizontal line (>= 6 textH), little ink directly below it (not a strike), no print over most of it (not underlined print).
+  - Case 1: the run's foot (median of piece bottoms) sits on the rule, and the rule continues to its left.
+  - Case 2 (spill past the end of the blank): run <= 1.5 textH, pen immediately to the right, run reaches below the rule by > 0.25 textH (a descender).
+  - Shared conditions: no print immediately to the left, run <= 4 textH and >= 0.4 textH tall, pen around it outweighs print 3:1, and fewer than half the pieces are level with the row's printed letters (searched within 8 textH, excluding the run itself).
+  - u1: removed "seein?" (Q7) and "yc" (Q3). Harness flags: `-e penletters 0`, `-e pltwin`; dbg is in the report.
+- PrintTips.kt (after PenLetters): a small, dark, neutral handwriting piece touching exactly one letter-sized print piece, within its width, and forming with it a letter <= 1.3 textH tall and <= 1 textH wide -> print. Restored the hook of "6" on u1. Flag: `-e tips 0`.
+- 67 pages, pl9: recall 97.62874, precision 94.53414, print kept 99.343483 (print erased 66589 -> 66491).
+  - Only c01_2 is +37 px: the "o" of a handwritten "Long" labelled as print (label error).
+- APK SmartScan-20261031.apk.

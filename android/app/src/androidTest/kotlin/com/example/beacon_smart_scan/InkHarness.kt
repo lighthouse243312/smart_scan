@@ -81,6 +81,19 @@ class InkHarness : Instrumentation() {
                 val r = com.example.beacon_smart_scan.imageprocessing.PdfImporter.render(File(dir, pdf).path, dir.path, pdf.substringBeforeLast('.'))
                 out.putString(REPORT_KEY_STREAMRESULT, "pdf pages: ${r["pages"]}\n"); finish(0, out); return
             }
+            args.getString("ocrtest")?.let { f ->
+                // -e ocrtest a.png,b.png: ML Kit's words and their confidence on each image
+                val sb = StringBuilder()
+                val client = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+                for (name in f.split(",")) {
+                    val bmp = android.graphics.BitmapFactory.decodeFile(File(dir, name).path)
+                    val t = com.google.android.gms.tasks.Tasks.await(client.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0)))
+                    sb.append(name).append(":")
+                    for (b in t.textBlocks) for (l in b.lines) for (e in l.elements) sb.append(" %s(%.2f)".format(e.text, e.confidence))
+                    sb.append("\n")
+                }
+                out.putString(REPORT_KEY_STREAMRESULT, sb.toString()); finish(0, out); return
+            }
             val input = File(dir, args.getString("input") ?: error("missing -e input")).path
             val clean = args.getString("clean")?.let { File(dir, it).path } ?: input
             val s = (args.getString("sensitivity") ?: "0.6").toDouble().coerceIn(0.0, 1.0)
@@ -98,10 +111,27 @@ class InkHarness : Instrumentation() {
             com.example.beacon_smart_scan.imageprocessing.ModelFinish.useSlant = args.getString("slant") == "1"
             com.example.beacon_smart_scan.imageprocessing.TickOverPrint.enabled = args.getString("tick") == "1"
             com.example.beacon_smart_scan.imageprocessing.LoopArcs.enabled = args.getString("arcs") == "1"
+            com.example.beacon_smart_scan.imageprocessing.FontVote.enabled = args.getString("fontvote") != "0"
+            com.example.beacon_smart_scan.imageprocessing.StrikeExplain.enabled = args.getString("strikex") != "0"
+            com.example.beacon_smart_scan.imageprocessing.StrikeExplain.dump = args.getString("sxdump")
+            com.example.beacon_smart_scan.imageprocessing.StrikeExplain.parts = args.getString("sxparts")?.toInt() ?: 15
+            com.example.beacon_smart_scan.imageprocessing.GlyphUnder.enabled = args.getString("glyphunder") != "0"
+            args.getString("sxgb")?.let { com.example.beacon_smart_scan.imageprocessing.StrikeExplain.GB = it.toDouble() }
+            com.example.beacon_smart_scan.imageprocessing.WordLetters.enabled = args.getString("wordletters") != "0"
+            com.example.beacon_smart_scan.imageprocessing.PenLetters.enabled = args.getString("penletters") != "0"
+            com.example.beacon_smart_scan.imageprocessing.PrintTips.enabled = args.getString("tips") != "0"
+            args.getString("pltwin")?.let { com.example.beacon_smart_scan.imageprocessing.PenLetters.TWIN = it.toFloat() }
+            com.example.beacon_smart_scan.imageprocessing.PrintRecognition.readStruck = args.getString("ocrstruck") != "0"
+            com.example.beacon_smart_scan.imageprocessing.BoldPrint.enabled = args.getString("bold") != "0"
             com.example.beacon_smart_scan.imageprocessing.SpeckClean.enabled = args.getString("speck") != "0"
             args.getString("isogroup")?.let { com.example.beacon_smart_scan.imageprocessing.IsolatedPrint.MAX_LEFTOVER_GROUP = it.toInt() }
             com.example.beacon_smart_scan.imageprocessing.StrikeThrough.probe = args.getString("strikeprobe") == "1"
             com.example.beacon_smart_scan.imageprocessing.GridRedraw.enabled = args.getString("grid") != "0"
+            com.example.beacon_smart_scan.imageprocessing.ColourSplit.enabled = args.getString("csplit") != "0"
+            com.example.beacon_smart_scan.imageprocessing.LoopPeel.enabled = args.getString("loops") != "0"
+            com.example.beacon_smart_scan.imageprocessing.LoopPeel.outside = args.getString("loopout") != "0"
+            com.example.beacon_smart_scan.imageprocessing.LoopPeel.bigHole = args.getString("bighole") != "0"
+            com.example.beacon_smart_scan.imageprocessing.MultiPassEraser.readLaterPasses = args.getString("ocr2") != "0"
             com.example.beacon_smart_scan.imageprocessing.PrintRestore.keepStrikesOut = args.getString("strikeout") == "1"
             com.example.beacon_smart_scan.imageprocessing.HandwritingMask.consistent = args.getString("consistent") != "0"
             com.example.beacon_smart_scan.imageprocessing.RuleRedraw.enabled = args.getString("rules") != "0"
@@ -158,6 +188,7 @@ class InkHarness : Instrumentation() {
                     InkSegmenter.mask(context, i, m, 0.8 - 0.6 * s, 0.08 - 0.06 * s) }
             }
             val t1 = System.currentTimeMillis()
+            com.example.beacon_smart_scan.imageprocessing.PrintRecognition.report.setLength(0)
             if (args.getString("erase") != "0" && (args.getString("passes")?.toInt() ?: 1) <= 1) MaskEraser.erase(clean, input, mask, "${base}_erased.png")
             val t2 = System.currentTimeMillis()
             val report = StringBuilder("mask ${t1 - t0} ms, erase ${t2 - t1} ms, coverage ${result["coverage"]}\n")
@@ -166,10 +197,23 @@ class InkHarness : Instrumentation() {
             report.append(com.example.beacon_smart_scan.imageprocessing.IsolatedPrint.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.StrikeThrough.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.GridRedraw.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.ColourSplit.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.LoopPeel.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.LoopPeel.dbg.toString().take(8000))
             report.append(com.example.beacon_smart_scan.imageprocessing.IsolatedPrint.probeLog)
             report.append(com.example.beacon_smart_scan.imageprocessing.PenComponentVote.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.TickOverPrint.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.LoopArcs.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.FontVote.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.BoldPrint.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.BoldPrint.dbg.toString().take(4000))
+            report.append(com.example.beacon_smart_scan.imageprocessing.StrikeExplain.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.WordLetters.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.PenLetters.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.PrintTips.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.PenLetters.dbg.toString().take(60000))
+            report.append(com.example.beacon_smart_scan.imageprocessing.GlyphUnder.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.PrintRecognition.report)
             // -e passes N: the app's multi-pass erase (lib/state/scan_session.dart eraseHandwriting)
             com.example.beacon_smart_scan.imageprocessing.LineHeal.stats = ""
             val passes = args.getString("passes")?.toInt() ?: 1
@@ -180,6 +224,7 @@ class InkHarness : Instrumentation() {
                 report.append(com.example.beacon_smart_scan.imageprocessing.LineHeal.stats)
                 report.append("multi-pass: ${r["passes"]} passes, ${System.currentTimeMillis() - tp} ms\n")
                 report.append(com.example.beacon_smart_scan.imageprocessing.MultiPassEraser.timing)
+                report.append(com.example.beacon_smart_scan.imageprocessing.PrintRecognition.report.toString().take(40000))
             }
             out.putString(REPORT_KEY_STREAMRESULT, report.toString())
             finish(0, out)

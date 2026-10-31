@@ -34,6 +34,13 @@ object PrintGuard {
      * back in the page's own print colour — not copied from the clean page, where those pixels carry
      * the pen's colour. Returns the pixels drawn.
      */
+    /** Takes from [m] what a struck word's re-typesetting cleared ([PrintRecognition.cleared]). */
+    private fun notCleared(m: Mat) {
+        val c = PrintRecognition.cleared ?: return
+        if (c.size() != m.size()) return
+        val n = Mat(); Core.bitwise_not(c, n); Core.bitwise_and(m, n, m); n.release()
+    }
+
     private fun redrawUnderPen(out: Mat, clean: Mat, ref: HandwritingMask.Layers): Int {
         val pure = purePrint(ref)
         val gray = Mat(); Imgproc.cvtColor(clean, gray, Imgproc.COLOR_BGR2GRAY)
@@ -54,6 +61,7 @@ object PrintGuard {
             // overlap pixels the erase left lighter than the print: paper now, drawn back
             val paperNow = Mat(); Core.compare(gOut, org.opencv.core.Scalar(core + ERASED_DELTA), paperNow, Core.CMP_GT)
             Core.bitwise_and(paperNow, ref.overlap, paperNow)
+            notCleared(paperNow)
             out.setTo(colour, paperNow)
             val drawn = Core.countNonZero(paperNow)
             coreMask.release(); paperNow.release()
@@ -166,6 +174,7 @@ object PrintGuard {
                 Core.subtract(grayOut, grayClean, lighter)          // saturates at 0 where not lighter
                 Imgproc.threshold(lighter, lighter, ERASED_DELTA, 255.0, Imgproc.THRESH_BINARY)
                 Core.bitwise_and(restore, lighter, restore)
+                notCleared(restore)
                 clean.copyTo(out, restore)
                 Core.countNonZero(restore) + redrawUnderPen(out, clean, ref)
             }

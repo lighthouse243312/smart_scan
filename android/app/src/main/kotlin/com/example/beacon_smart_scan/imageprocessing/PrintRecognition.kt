@@ -128,14 +128,29 @@ object PrintRecognition {
         return out
     }
 
-    private class Glyph(val mask: Mat, val src: Rect, val dy: Int, val lineH: Float)
+    private class Glyph(val mask: Mat, val src: Rect, val dy: Int, val lineH: Float, val weight: Float)
+
+    /** A letter's stroke weight: its pixels per edge pixel (a bold letter's strokes are thicker). */
+    private fun weight(m: Mat): Float {
+        val n = Core.countNonZero(m); if (n == 0) return 0f
+        val e = Mat(); Imgproc.erode(m, e, Imgproc.getStructuringElement(Imgproc.MORPH_CROSS, Size(3.0, 3.0)))
+        val inner = Core.countNonZero(e); e.release()
+        return n.toFloat() / max(1, n - inner)
+    }
     private class Placement(val x: Int, val y: Int, val g: Glyph)
     private class Fit(val spelling: List<String>, val pl: List<Placement>, val total: Float, val contra: Float, val paint: Mat, val leftover: Mat)
 
     /** Dev switch for comparing with/without restoring by reading (InkHarness `-e recognition 0`). */
     @JvmStatic var enabled = true
+    /** Harness only: the words re-spelled, their spellings and the one chosen. */
+    @JvmStatic var report = StringBuilder()
+    /** Words a strike runs through are read too (InkHarness `-e ocrstruck 0`: skipped, as before). */
+    @JvmStatic var readStruck = true
+    /** What a struck word's re-typesetting cleared (the redraw of a wrong letter under the strike), over
+     *  the erase passes of one page: the final print restore must not draw it back. */
+    @JvmStatic var cleared: Mat? = null
 
-    fun restore(dst: Mat, analysis: Mat, erasedAll: Mat, k: Int, recognizer: TextRecognizer?) {
+    fun restore(dst: Mat, analysis: Mat, erasedAll: Mat, k: Int, recognizer: TextRecognizer?, strike: Mat? = null) {
         if (!enabled) return
         if (recognizer == null || Core.countNonZero(erasedAll) == 0) return
         val t = ArrayList<Mat>()
@@ -159,7 +174,7 @@ object PrintRecognition {
             // where a letter puts ink back, the original's ink within 1 px counts (a letter of the
             // page's own set lands a pixel off the grid of the one it replaces)
             val inkOrigNear = dil(inkOrig, box3())
-            val vis = and(coreE, not(erased)); val visPaper = and(not(anyENear), not(erased))
+            val vis = and(coreE, not(erased)); val visO = and(cmp(inkO, 0.45, Core.CMP_GT), not(erased)); val visPaper = and(not(anyENear), not(erased))
             val hiddenInk = and(erased, inkOrig); val hiddenPaper = and(erased, not(anyONear))
             // rules and table lines: never a leftover of the pen
             val rulesNear = run {
@@ -170,6 +185,7 @@ object PrintRecognition {
                 dil(or(hR, vR), box3())
             }
 
+            val strikeNear = if (strike != null && !strike.empty() && Core.countNonZero(strike) > 0) dil(strike, box3()) else null
             val linesE = recognizer.recognize(dst)
             if (linesE.isEmpty()) return
             val linesO = recognizer.recognize(analysis)
@@ -206,7 +222,7 @@ object PrintRecognition {
                 m.put(0, 0, b)
                 return m
             }
-            val base = FloatArray(linesE.size); val lineH = FloatArray(linesE.size)
+            val base = FloatArray(linesE.size); val lineH = FloatArray(linesE.size); val lineW = FloatArray(linesE.size)
             val bank = HashMap<String, ArrayList<Glyph>>()
             for ((li, line) in linesE.withIndex()) {
                 val band = clip(line.box, W, H)
@@ -215,6 +231,7 @@ object PrintRecognition {
                 if (cols.isEmpty()) continue
                 base[li] = median(cols.map { (it.box.y + it.box.height).toFloat() }.toMutableList())
                 lineH[li] = median(cols.map { it.box.height.toFloat() }.toMutableList())
+                lineW[li] = median(cols.map { col -> val m = columnMask(col); val wt = weight(m); m.release(); wt }.toMutableList())
                 val words = line.readings.firstOrNull() ?: continue
                 for (w in words) {
                     val wc = cols.filter { val cx = it.box.x + it.box.width / 2; cx >= w.box.x && cx < w.box.x + w.box.width }
@@ -225,8 +242,9 @@ object PrintRecognition {
                     if (dirty > 0) continue   // clean words only
                     for ((q, col) in wc.withIndex()) {
                         val v = bank.getOrPut(w.graphemes[q]) { ArrayList() }
-                        if (v.size >= 6) continue
-                        v.add(Glyph(own(columnMask(col)), col.box, col.box.y - base[li].toInt(), lineH[li]))
+                        if (v.size >= 12) continue
+                        val m = own(columnMask(col))
+                        v.add(Glyph(m, col.box, col.box.y - base[li].toInt(), lineH[li], weight(m)))
                     }
                 }
             }
@@ -267,6 +285,10 @@ object PrintRecognition {
                     if (wb.width <= 0 || wb.height <= 0) continue
                     run { val s = erased.submat(wb); val n = Core.countNonZero(s); s.release(); if (n < k) return@run null; n }
                         ?: continue   // not touched by the erase
+                    // a word a strike runs through: its letters under the strike were drawn from the page's own
+                    // letters already (StrikeExplain, GlyphUnder); what reading would add there is guesswork
+                    val struck = strikeNear != null && run { val s = strikeNear.submat(wb); val n = Core.countNonZero(s); s.release(); n > 0 }
+                    if (struck && !readStruck) continue
                     val spellings = arrayListOf(w.graphemes)
                     val readings = arrayListOf(w.graphemes)
                     var region = wb.clone()
@@ -291,10 +313,19 @@ object PrintRecognition {
                         for (v in listOf(core, core.map { it.lowercase() }, listOf(core.firstOrNull() ?: "") + core.drop(1).map { it.lowercase() }))
                             if (v.isNotEmpty() && v !in spellings) spellings.add(v)
                     }
+                    // (a struck word: what is read there is the redraw under the strike, letters may be wrong —
+                    // the page's clean words up to half the letters away are candidates)
+                    val fromPage = HashSet<List<String>>()
                     for (pw in pageWords) {
-                        if (pw.size < 3 || spellings.any { it.map { g -> g.lowercase() } == pw }) continue
-                        if (spellings.any { editDistance(lettersOnly(it).map { g -> g.lowercase() }, pw) <= max(1, pw.size / 4) })
-                            spellings.add(pw)
+                        if (pw.size < 3) continue
+                        if (spellings.any { it.map { g -> g.lowercase() } == pw }) { fromPage.add(pw); continue }
+                        val far = if (struck) (pw.size + 1) / 2 else max(1, pw.size / 4)
+                        if (spellings.any { editDistance(lettersOnly(it).map { g -> g.lowercase() }, pw) <= far }) {
+                            spellings.add(pw); fromPage.add(pw)
+                            // with the marks read before and after the word ("/you" is the slash and the word)
+                            val g = w.graphemes; val a0 = g.indexOfFirst { t -> t.any { it.isLetterOrDigit() } }; val a1 = g.indexOfLast { t -> t.any { it.isLetterOrDigit() } }
+                            if (struck && a0 >= 0 && (a0 > 0 || a1 < g.size - 1)) { val v = g.take(a0) + pw + g.drop(a1 + 1); if (v !in spellings) spellings.add(v) }
+                        }
                     }
                     val pad = ceil(0.5f * lh).toInt()
                     val strip = clip(Rect(region.x - pad, (lb - 2.2f * lh).toInt(), region.width + 2 * pad, (3.2f * lh).toInt()), W, H)
@@ -304,17 +335,24 @@ object PrintRecognition {
                     // visible print of the word as the erased page reads it, in its line's band
                     val wordVis = ByteArray(sw * sh)
                     run {
-                        val v = bytes(vis)
+                        // (a struck word: the original's print the pen never touched — the page's redraw of the
+                        // letters under the strike is what is being judged, not evidence)
+                        val v = bytes(if (struck) visO else vis)
                         val bx0 = max(wb.x, strip.x) - strip.x; val bx1 = min(wb.x + wb.width, strip.x + sw) - strip.x
                         val by0 = max((lb - 1.8f * lh).toInt(), strip.y) - strip.y; val by1 = min((lb + 0.8f * lh).toInt(), strip.y + sh) - strip.y
                         for (yy in max(0, by0) until max(0, by1)) for (xx in max(0, bx0) until max(0, bx1)) wordVis[yy * sw + xx] = v[yy * sw + xx]
                     }
+                    // under the strike only the original's paper is known (an "e"'s mouth beside the strike): the redraw
+                    // there is no evidence
+                    val bStrike = if (struck) bytes(strikeNear!!) else null
+                    if (bStrike != null) for (i in wordVis.indices) if (bStrike[i].toInt() != 0) wordVis[i] = 0
                     val visCount = wordVis.count { it.toInt() != 0 }
                     val bVisPaper = bytes(visPaper); val bHiddenInk = bytes(hiddenInk); val bHiddenPaper = bytes(hiddenPaper)
                     val bErased = bytes(erased); val bInkOrig = bytes(inkOrigNear); val bAnyE = bytes(anyE); val bRules = bytes(rulesNear)
                     val mArr = FloatArray(sw * sh) {
                         when {
                             bHiddenPaper[it].toInt() != 0 -> -4f
+                            bStrike != null && bStrike[it].toInt() != 0 -> 0f
                             bHiddenInk[it].toInt() != 0 -> 0.3f
                             bVisPaper[it].toInt() != 0 -> -4f
                             wordVis[it].toInt() != 0 -> 2f
@@ -325,7 +363,9 @@ object PrintRecognition {
                     val maxGap = ceil(0.6f * lh).toInt()
                     val accepted = ArrayList<Fit>()
                     for (sp in spellings) {
-                        val options = sp.map { g -> bank[g]?.filter { abs(it.lineH - lh) <= 0.15f * lh } ?: emptyList() }
+                        val options = sp.map { g -> bank[g]?.filter { abs(it.lineH - lh) <= 0.15f * lh }?.let { o ->
+                            // a struck word is drawn anew: in its line's weight (not a bold heading's letters of its size)
+                            if (!struck || lineW[li] <= 0f) o else o.filter { abs(it.weight - lineW[li]) <= 0.2f * lineW[li] }.ifEmpty { o } } ?: emptyList() }
                         if (options.any { it.isEmpty() }) continue
                         // letters in order: letter q starts at most maxGap after letter q-1 ends, never before
                         var prev = FloatArray(sw + 1)
@@ -381,7 +421,8 @@ object PrintRecognition {
                         var expl = 0; var contraPx = 0
                         for (i in 0 until sw * sh) {
                             if (wordVis[i].toInt() != 0 && coveredNear[i].toInt() != 0) expl++
-                            if (covered[i].toInt() != 0 && (bVisPaper[i].toInt() != 0 || bHiddenPaper[i].toInt() != 0)) contraPx++
+                            if (covered[i].toInt() != 0 && (bHiddenPaper[i].toInt() != 0 ||
+                                (bVisPaper[i].toInt() != 0 && (bStrike == null || bStrike[i].toInt() == 0)))) contraPx++
                         }
                         // ink the spelling leaves unexplained that is a small piece touching the
                         // erased pen is the pen's own remnant, not print the spelling fails to explain
@@ -410,6 +451,10 @@ object PrintRecognition {
                             for (yy in 0 until p.g.mask.rows()) for (xx in 0 until gw)
                                 if (gb[yy * gw + xx].toInt() != 0 && wordVis[(p.y + yy) * sw + p.x + xx].toInt() != 0) seen = true
                             if (!seen && p.g.mask.rows() < 0.6f * lh) continue
+                            // a bracket or slash read where nothing of it shows is a pen loop or
+                            // tick the recogniser took for one ("(Is)" round a circled word): the
+                            // letters' own shapes are checked by the visible ink, a stroke's is not
+                            if (!seen && sp[pi].none { ch -> ch.isLetterOrDigit() }) continue
                             for (yy in 0 until p.g.mask.rows()) for (xx in 0 until gw) {
                                 val i = (p.y + yy) * sw + p.x + xx
                                 if (gb[yy * gw + xx].toInt() != 0 && bErased[i].toInt() != 0 && bInkOrig[i].toInt() != 0) paint[i] = 255.toByte()
@@ -472,6 +517,70 @@ object PrintRecognition {
                         }
                         if (covers) { chosenPaint = f.paint; chosenLeft = f.leftover; chosenPl = f.pl; break }
                     }
+                    // a struck word: a clean word of this page that fits as well as the best is the word (the
+                    // reading is of the redraw); the redraw under the strike gives way to its letters
+                    if (struck) {
+                        // (fitting about as well as the best: the letters under the strike are unknown, "o" or "e" alike,
+                        // and a word the page prints is likelier than what the redraw there reads as)
+                        // (with the marks read beside the word, no others: a mark read in the original may be the strike's end)
+                        fun marks(g: List<String>) = g.filter { t -> t.none { it.isLetterOrDigit() } }
+                        // (and only a change the strike explains: the word as read already, or a letter changed or added
+                        // where nothing of it shows — the letters outside the strike are read as they are)
+                        val read = lettersOnly(w.graphemes).map { g -> g.lowercase() }
+                        fun underStrike(f: Fit, q: Int): Boolean {
+                            val lq = f.spelling.withIndex().filter { (_, t) -> t.any { it.isLetterOrDigit() } }.getOrNull(q)?.index ?: return false
+                            val pp = f.pl[lq]; var n = 0; var on = 0
+                            for (yy in 0 until pp.g.mask.rows()) for (xx in 0 until pp.g.mask.cols()) {
+                                if (pp.g.mask.get(yy, xx)[0] == 0.0) continue
+                                n++; if (bStrike!![(pp.y + yy) * sw + pp.x + xx].toInt() != 0) on++ }
+                            return on >= 0.15 * n
+                        }
+                        fun strikeExplains(f: Fit): Boolean {
+                            val pw = lettersOnly(f.spelling).map { g -> g.lowercase() }
+                            if (pw == read) return false
+                            // a third of its letters read as they are (a word the strike hid whole reads as anything)
+                            val clear = pw.indices.count { it < read.size && pw[it] == read[it] }
+                            if (clear < 1 || 3 * clear < pw.size) return false
+                            if (pw.size == read.size) return pw.indices.all { pw[it] == read[it] || underStrike(f, it) }
+                            if (pw.size == read.size + 1) return pw.indices.any { at -> underStrike(f, at) && pw.filterIndexed { i, _ -> i != at }.let { r -> r.indices.all { r[it] == read[it] || underStrike(f, if (it < at) it else it + 1) } } }
+                            return false
+                        }
+                        val page = answers.filter { lettersOnly(it.spelling).map { g -> g.lowercase() } in fromPage && marks(it.spelling) == marks(w.graphemes) &&
+                            it.total >= bestTotal - 0.25f * lh && strikeExplains(it) &&
+                            // (no worse than the word as read, where that fits: the evidence must not speak against it)
+                            answers.none { f -> lettersOnly(f.spelling).map { g -> g.lowercase() } == read && f.total > it.total } }.maxByOrNull { it.total }
+                        if (page != null) {
+                            chosenPaint = page.paint; chosenLeft = page.leftover.clone().also { own(it) }; chosenPl = page.pl
+                            val cov = ByteArray(sw * sh)
+                            for (pp in chosenPl) { val gb = ByteArray(pp.g.mask.cols() * pp.g.mask.rows()); pp.g.mask.get(0, 0, gb)
+                                for (yy in 0 until pp.g.mask.rows()) for (xx in 0 until pp.g.mask.cols()) if (gb[yy * pp.g.mask.cols() + xx].toInt() != 0) cov[(pp.y + yy) * sw + pp.x + xx] = 1 }
+                            val lb2 = ByteArray(sw * sh); chosenLeft.get(0, 0, lb2)
+                            val bx0 = max(wb.x, strip.x) - strip.x; val bx1 = min(wb.x + wb.width, strip.x + sw) - strip.x
+                            // the whole word is the page's letters now: what of the old ink they do not cover goes
+                            // (the redraw, the strike's rest, an old stroke a pixel off — two strokes read bold)
+                            val by0 = max((lb - 1.8f * lh).toInt(), strip.y) - strip.y; val by1 = min((lb + 0.8f * lh).toInt(), strip.y + sh) - strip.y
+                            for (yy in max(0, by0) until max(0, by1)) for (xx in max(0, bx0) until max(0, bx1)) { val i = yy * sw + xx
+                                if (bAnyE[i].toInt() != 0 && cov[i].toInt() == 0 && bRules[i].toInt() == 0) lb2[i] = 255.toByte() }
+                            chosenLeft.put(0, 0, lb2)
+                            // ...and stays paper through the passes' final print restore (the mask still has the old
+                            // letters under the pen): all of the word's box its letters do not cover
+                            val keepOut = ByteArray(sw * sh)
+                            for (yy in max(0, by0) until max(0, by1)) for (xx in max(0, bx0) until max(0, bx1)) { val i = yy * sw + xx
+                                if (cov[i].toInt() == 0 && bRules[i].toInt() == 0) keepOut[i] = 255.toByte() }
+                            val ko = Mat(sh, sw, CvType.CV_8U); ko.put(0, 0, keepOut)
+                            val cl = cleared?.takeIf { it.size() == dst.size() } ?: Mat.zeros(dst.size(), CvType.CV_8U).also { cleared?.release(); cleared = it }
+                            val cs = cl.submat(strip); Core.bitwise_or(cs, ko, cs); cs.release(); ko.release()
+                            report.append("recognition: struck word -> page word '%s' %s\n".format(page.spelling.joinToString(""),
+                                chosenPl.joinToString(" ") { "${it.x + strip.x},${it.y + strip.y} ${it.g.mask.cols()}x${it.g.mask.rows()} n${Core.countNonZero(it.g.mask)} src${it.g.src.x},${it.g.src.y}" }))
+                        } else {
+                            report.append("recognition: struck '%s' read %s answers %s: kept\n".format(w.graphemes.joinToString(""), readings.joinToString("|") { it.joinToString("") },
+                                answers.joinToString(" ") { "%s(%.1f,%.2f)".format(it.spelling.joinToString(""), it.total, it.contra) }))
+                            continue   // a struck word only gives way to a word the page prints
+                        }
+                    }
+                    report.append("recognition: '%s' at %d,%d read %s sp %d answers %s -> '%s' paint %d\n".format(w.graphemes.joinToString(""), wb.x, wb.y, readings.joinToString("|") { it.joinToString("") }, spellings.size,
+                        answers.joinToString(" ") { "%s(%.1f,%.2f)".format(it.spelling.joinToString(""), it.total, it.contra) },
+                        if (answers.size > 1 && chosenPl === answers[0].pl) "(common)" else answers.first { it.pl === chosenPl }.spelling.joinToString(""), Core.countNonZero(chosenPaint)))
                     if (Core.countNonZero(chosenPaint) == 0 && Core.countNonZero(chosenLeft) == 0) continue
                     // leftover to the strip's paper colour, then the letters' own pixels
                     val paperMask = and(not(anyENear), not(erased))

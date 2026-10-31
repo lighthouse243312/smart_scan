@@ -92,6 +92,11 @@ object InkSegmenter {
             fun lap(name: String) { val now = System.currentTimeMillis(); tb.append(" $name ${now - tt}"); tt = now }
             segmentPage(model, src, printProb, handwritingProb)
             lap("model")
+            stageDump?.let { base ->
+                for ((name, prob) in listOf("hwprob" to handwritingProb, "prprob" to printProb)) {
+                    val u = Mat(); prob.convertTo(u, CvType.CV_8U, 255.0); org.opencv.imgcodecs.Imgcodecs.imwrite("${base}_$name.png", u); u.release()
+                }
+            }
 
             // The model runs at a reduced scale, so its masks are soft at full resolution — snap
             // both to the page's actual ink so erase touches strokes, not blobs of paper.
@@ -124,13 +129,33 @@ object InkSegmenter {
                 stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s3_finish.png", hw) }
                 val strikes = StrikeThrough.apply(src, hw, outPrint, overlap)
                 IsolatedPrint.apply(hw, outPrint, overlap, printProb, HandwritingMask.minSpeckleArea(src), src)
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s4_isolated.png", hw) }
                 lap("isolated")
                 TickOverPrint.apply(src, hw, outPrint, overlap, HandwritingMask.minSpeckleArea(src))
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s5_tick.png", hw) }
                 LoopArcs.apply(ink, hw, outPrint, overlap, HandwritingMask.minSpeckleArea(src))
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s6_arcs.png", hw) }
+                ColourSplit.apply(src, hw, outPrint, overlap)
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s7_csplit.png", hw) }
+                if (!ColourSplit.laterPass) LoopPeel.apply(src, hw, outPrint, overlap)
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s8_loops.png", hw) }
+                if (!ColourSplit.laterPass) FontVote.apply(src, hw, outPrint, overlap)
+                if (!ColourSplit.laterPass) BoldPrint.apply(src, hw, outPrint, overlap)
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s9_fontvote.png", hw) }
+                val explained = if (!ColourSplit.laterPass) StrikeExplain.apply(src, hw, outPrint, overlap) else null
+                stageDump?.let { org.opencv.imgcodecs.Imgcodecs.imwrite("${it}_s10_sx.png", hw) }
+                if (!ColourSplit.laterPass) WordLetters.apply(src, hw, outPrint, overlap)
+                if (!ColourSplit.laterPass) PenLetters.apply(src, hw, outPrint, overlap)
+                if (!ColourSplit.laterPass) PrintTips.apply(src, hw, outPrint, overlap)
+                val glyphs = if (!ColourSplit.laterPass) GlyphUnder.apply(src, hw, outPrint, overlap) else null
                 lap("tick+loops")
                 timing = tb.toString() + "\n"
-                HandwritingMask.write(hw, outPrint, overlap, maskPath, strikes)
-                strikes?.release()
+                if (strikes != null && explained != null) Core.bitwise_or(strikes, explained, strikes)
+                val allStrikes = strikes ?: explained
+                // a letter's stroke the strike ran along is the letter's, redrawn: not the strike's
+                if (allStrikes != null && glyphs != null) { val ng = Mat(); Core.bitwise_not(glyphs, ng); Core.bitwise_and(allStrikes, ng, allStrikes); ng.release() }
+                HandwritingMask.write(hw, outPrint, overlap, maskPath, allStrikes, glyphs)
+                strikes?.release(); explained?.release(); glyphs?.release()
                 HandwritingMask.result(maskPath, hw)
             }
         }

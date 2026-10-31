@@ -16,6 +16,10 @@
 #import <Foundation/Foundation.h>
 #import <Vision/Vision.h>
 #import "ImageProcessingOpenCV.h"
+#import "FontVote.hpp"
+#import "StrikeExplain.hpp"
+#import "WordLetters.hpp"
+#import "GlyphUnder.hpp"
 #import "GridRedraw.hpp"
 #import "InkAnalysis.hpp"
 #import "PrintRestore.hpp"
@@ -171,7 +175,7 @@ static cv::Mat PrintThroughPen(const cv::Mat &overlap, const cv::Mat &purePrint,
 }
 
 static bool WriteMaskFile(const cv::Mat &handwriting, const cv::Mat &print, const cv::Mat &overlap, NSString *path, NSError **error,
-                          const cv::Mat &strike = cv::Mat()) {
+                          const cv::Mat &strike = cv::Mat(), const cv::Mat &glyphs = cv::Mat()) {
     cv::Mat file(handwriting.size(), CV_8UC4, cv::Scalar(0, 0, 0, 0));
     std::vector<cv::Mat> channels;
     cv::split(file, channels);
@@ -181,9 +185,12 @@ static bool WriteMaskFile(const cv::Mat &handwriting, const cv::Mat &print, cons
     // table's grid make one huge mostly-print component); the erase would keep and restore it.
     channels[0] = print & ~handwriting;
     channels[1] = PrintThroughPen(overlap, channels[0], handwriting, inkanalysis::StrokeUnit(handwriting));   // G: overlap
+    // print under the pen a page letter shows (GlyphUnder), kept whatever print lies beside it
+    if (!glyphs.empty()) channels[1] |= glyphs & handwriting;
     channels[2].setTo(255, handwriting);                           // R: overlay colour
     channels[3].setTo(kOverlayAlpha, handwriting);                 // A: handwriting
-    if (!strike.empty()) channels[3].setTo(kStrikeAlpha, strike & handwriting);   // A: strike-through
+    // A: strike-through — the pen's own pixels, not the print under it (redrawn)
+    if (!strike.empty()) channels[3].setTo(kStrikeAlpha, strike & handwriting & ~channels[1]);
     cv::merge(channels, file);
     return WriteOrFail(file, path, error);
 }
@@ -225,6 +232,11 @@ static const int kWorkingLongSide = 1600;
 static const double kChangedDelta = 6;
 
 /// The factor (< 1) a page of `size` is scaled by to work on, or 1 when it is small enough.
+/// A page of `size` scaled by `scale`, rounded half up like Kotlin's roundToInt (WorkingSize.downscaleImage).
+static cv::Size WorkingSizeOf(const cv::Size &size, double scale) {
+    return cv::Size((int)std::floor(size.width * scale + 0.5), (int)std::floor(size.height * scale + 0.5));
+}
+
 static double WorkingScale(const cv::Size &size) {
     const int longSide = std::max(size.width, size.height);
     return longSide <= kWorkingLongSide ? 1.0 : (double)kWorkingLongSide / longSide;
@@ -265,7 +277,7 @@ static NSNumber *DetectAtWorkingSize(const cv::Mat &src, double scale, NSString 
     NSString *page = [work stringByAppendingPathComponent:@"page.png"];
     NSString *smallMask = [work stringByAppendingPathComponent:@"mask.png"];
     NSNumber *coverage = nil;
-    const cv::Size size(cvRound(src.cols * scale), cvRound(src.rows * scale));
+    const cv::Size size = WorkingSizeOf(src.size(), scale);
     if (WriteScaled(src, size, page, error)) {
         coverage = detect(page, smallMask, error);
         if (coverage != nil && !ResizeMaskFile(smallMask, maskPath, src.size(), error)) coverage = nil;
@@ -463,11 +475,18 @@ static std::vector<inkanalysis::OcrLine> RecognizeText(const cv::Mat &bgr) {
         VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
         request.revision = VNRecognizeTextRequestRevision3;
         request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-        request.automaticallyDetectsLanguage = YES;
-        request.usesLanguageCorrection = YES;
+        // the page's languages, fixed (detecting them costs a pass over the page); no language
+        // correction: worksheets misspell on purpose ("eaqul sign" to correct), and the restore must
+        // re-spell what is printed, not what a dictionary prefers. ML Kit (Android) corrects nothing either
+        request.automaticallyDetectsLanguage = NO;
+        request.recognitionLanguages = @[ @"en-US", @"vi-VT" ];
+        request.usesLanguageCorrection = NO;
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
         NSError *error = nil;
-        if (![handler performRequests:@[ request ] error:&error]) {
+        inkanalysis::InkLap ocrLap;
+        const bool ok = [handler performRequests:@[ request ] error:&error];
+        ocrLap("ocr.vision");
+        if (!ok) {
             CGImageRelease(image);
             return lines;
         }
@@ -512,6 +531,7 @@ static std::vector<inkanalysis::OcrLine> RecognizeText(const cv::Mat &bgr) {
             }
             lines.push_back(line);
         }
+        ocrLap("ocr.words");
     }
     CGImageRelease(image);
     return lines;
@@ -1420,8 +1440,11 @@ quarterTurnsClockwise:(NSInteger)quarterTurnsClockwise
         });
     }
 
+    inkanalysis::InkLap lap;
+    fprintf(stderr, "INKTIME mask.size %dx%d\n", src.cols, src.rows);
     cv::Mat printProb, handwritingProb;
     if (!SegmentPage(src, &printProb, &handwritingProb, error)) return nil;
+    lap("mask.model");
 
     // The model runs at a reduced scale, so its masks are soft at full resolution — snap both to
     // the page's actual ink so erase touches strokes, not blobs of paper around them.
@@ -1438,12 +1461,33 @@ quarterTurnsClockwise:(NSInteger)quarterTurnsClockwise
     // exactly as "Ink colour" alone), then the model only finishes what colour left (ModelFinish).
     cv::Mat combinedHw, combinedPrint, overlap;
     inkanalysis::DetectByInkColor(src, colorDelta, &combinedHw, &combinedPrint, &overlap, printProb, handwritingProb);
+    lap("mask.colour");
     inkanalysis::PenComponentVote(src, combinedHw, combinedPrint, overlap, handwritingProb);
+    lap("mask.vote");
     ModelFinish(combinedHw, combinedPrint, overlap, ink, handwritingProb, printProb, threshold, MinSpeckleArea(src));
-    const cv::Mat strikes = StrikeThrough(src, combinedHw, combinedPrint, overlap);
+    lap("mask.finish");
+    cv::Mat strikes = StrikeThrough(src, combinedHw, combinedPrint, overlap);
+    lap("mask.strike");
     IsolatedPrint(combinedHw, combinedPrint, overlap, printProb, MinSpeckleArea(src), src);
+    lap("mask.isolated");
+    fontvote::Apply(src, combinedHw, combinedPrint, overlap);
+    lap("mask.fontvote");
+    {
+        // print as the mask file has it (both print layers), off the pen
+        const cv::Mat blue = combinedPrint & ~combinedHw;
+        const cv::Mat under = PrintThroughPen(overlap, blue, combinedHw, inkanalysis::StrokeUnit(combinedHw));
+        const cv::Mat explained = strikeexplain::Apply(src, combinedHw, combinedPrint, overlap, (blue | under) & ~combinedHw);
+        if (!explained.empty()) strikes = strikes.empty() ? explained : (strikes | explained);
+    }
+    lap("mask.strikeexplain");
+    wordletters::Apply(src, combinedHw, combinedPrint, overlap);
+    lap("mask.wordletters");
+    const cv::Mat glyphs = glyphunder::Apply(src, combinedHw, combinedPrint, overlap);
+    lap("mask.glyphunder");
+    // a letter's stroke the strike ran along is the letter's, redrawn: not the strike's
+    if (!strikes.empty() && !glyphs.empty()) strikes &= ~glyphs;
 
-    if (!WriteMaskFile(combinedHw, combinedPrint, overlap, maskPath, error, strikes)) return nil;
+    if (!WriteMaskFile(combinedHw, combinedPrint, overlap, maskPath, error, strikes, glyphs)) return nil;
     return Coverage(combinedHw);
 }
 
@@ -1604,6 +1648,9 @@ static bool RestorePrint(NSString *inputPath, NSString *cleanPath, NSString *ref
         pieces &= ~touch;
     }
     cv::Mat restore = ((pure & ~hwAll) | pieces) & lighter;
+    // what a struck word's re-typesetting cleared stays paper (the mask still has the old letters there)
+    const cv::Mat &struckCleared = inkanalysis::StruckCleared();
+    if (struckCleared.size() == restore.size()) restore &= ~struckCleared;
     clean.copyTo(out, restore);
     // the page as restored so far (PrintGuard.redrawUnderPen reads it after the copy above)
     cv::cvtColor(out, grayOut, cv::COLOR_BGR2GRAY);
@@ -1619,7 +1666,8 @@ static bool RestorePrint(NSString *inputPath, NSString *cleanPath, NSString *ref
         std::nth_element(vals.begin(), vals.begin() + vals.size() / 4, vals.end());
         const int core = vals[vals.size() / 4];
         const cv::Scalar colour = cv::mean(clean, (grayClean <= core) & pure);
-        const cv::Mat paperNow = (grayOut > core + kGuardErasedDelta) & refOverlap;
+        cv::Mat paperNow = (grayOut > core + kGuardErasedDelta) & refOverlap;
+        if (struckCleared.size() == paperNow.size()) paperNow &= ~struckCleared;
         out.setTo(colour, paperNow);
     }
     return WriteOrFail(out, outputPath, error);
@@ -1730,7 +1778,7 @@ static bool FinishErase(NSString *outputPath, NSString *analysisPath, NSString *
             NSString *(^file)(NSString *) = ^NSString *(NSString *name) { return [work stringByAppendingPathComponent:name]; };
             NSNumber *result = nil;
             do {
-                const cv::Size size(cvRound(full.cols * scale), cvRound(full.rows * scale));
+                const cv::Size size = WorkingSizeOf(full.size(), scale);
                 cv::Mat smallIn, analysis, smallOut;
                 cv::resize(full, smallIn, size, 0, 0, cv::INTER_AREA);
                 if (!WriteOrFail(smallIn, file(@"page.png"), error)) break;
@@ -1753,8 +1801,11 @@ static bool FinishErase(NSString *outputPath, NSString *analysisPath, NSString *
     NSString *(^file)(NSString *) = ^NSString *(NSString *name) { return [work stringByAppendingPathComponent:name]; };
     NSNumber *result = nil;
     do {
+        inkanalysis::InkLap lap;
         NSString *erased = file(@"erased_1.png");
+        inkanalysis::StruckCleared().release();
         if (!EraseWithMask(inputPath, analysisPath, maskPath, erased, false, error)) break;
+        lap("pass1.erase");
         NSMutableArray<NSString *> *laterMasks = [NSMutableArray array];
         int passes = 1;
         bool failed = false;
@@ -1763,6 +1814,7 @@ static bool FinishErase(NSString *outputPath, NSString *analysisPath, NSString *
             NSNumber *coverage = useModel
                 ? [self segmentationMaskAtPath:erased maskPath:found threshold:threshold colorDelta:colorDelta error:error]
                 : [self inkColorMaskAtPath:erased maskPath:found colorDelta:colorDelta error:error];
+            lap("pass.detect");
             if (coverage == nil) { failed = true; break; }
             if (coverage.doubleValue < kMinPassCoverage) break;
             NSString *guarded = file([NSString stringWithFormat:@"mask_%d.png", pass]);
@@ -1770,14 +1822,18 @@ static bool FinishErase(NSString *outputPath, NSString *analysisPath, NSString *
             if (guardedCoverage == nil) { failed = true; break; }
             if (guardedCoverage.doubleValue < kMinPassCoverage) break;
             NSString *next = file([NSString stringWithFormat:@"erased_%d.png", pass]);
+            lap("pass.guard");
             if (!EraseWithMask(erased, erased, guarded, next, false, error)) { failed = true; break; }
+            lap("pass.erase");
             erased = next;
             [laterMasks addObject:guarded];
             passes = pass;
         }
         if (failed) break;
         if (!RestorePrint(erased, inputPath, maskPath, laterMasks, outputPath, error)) break;
+        lap("restore");
         if (!FinishErase(outputPath, analysisPath, maskPath, error)) break;
+        lap("finish(rules,speck,grid)");
         result = @(passes);
     } while (false);
     [[NSFileManager defaultManager] removeItemAtPath:work error:nil];

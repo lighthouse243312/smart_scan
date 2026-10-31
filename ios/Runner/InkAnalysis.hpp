@@ -28,8 +28,18 @@
 #include <cctype>
 #include <numeric>
 #include <vector>
+#include <chrono>
+#include <future>
+#include <cstdio>
 
 namespace inkanalysis {
+
+/// Timing of the pipeline's steps: one `INKTIME <step> <ms>` line each on stderr (Xcode console).
+struct InkLap {
+    static double Now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    double t = Now();
+    void operator()(const char *name) { const double n = Now(); fprintf(stderr, "INKTIME %s %.0f\n", name, n - t); t = n; }
+};
 
 // Per-pixel ink test: mean optical density above this is "ink".
 constexpr float kInkOD = 0.30f;
@@ -2517,6 +2527,11 @@ inline std::vector<std::string> LettersOnly(const std::vector<std::string> &g) {
     return out;
 }
 
+/// A letter or digit (any non-ASCII byte counts: Vietnamese vowels, accents) — not a mark.
+inline bool IsLetterGrapheme(const std::string &t) {
+    return std::any_of(t.begin(), t.end(), [](char ch) { return (unsigned char)ch >= 0x80 || std::isalnum((unsigned char)ch); });
+}
+
 /// ASCII lower case of each grapheme (accented capitals are left as they are).
 inline std::vector<std::string> LowerAscii(std::vector<std::string> g) {
     for (std::string &t : g) for (char &ch : t) if ((unsigned char)ch < 0x80) ch = (char)std::tolower((unsigned char)ch);
@@ -2577,7 +2592,22 @@ inline std::vector<std::vector<std::string>> MixedSpellings(const std::vector<st
 ///    in the original: a letter placed on paper is not there);
 /// and only erased pixels that were ink in the original are filled. A word no spelling explains is
 /// left as it is: a wrong letter is worse than a gap.
-inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, const cv::Mat &erasedAll, int k, const TextRecognizer &recognize) {
+/// Words a strike runs through are read too (Android: PrintRecognition.readStruck).
+static const bool kReadStruck = true;
+/// What a struck word's re-typesetting cleared (the redraw of a wrong letter under the strike), over the erase
+/// passes of one page: the final print restore must not draw it back (Android: PrintRecognition.cleared).
+inline cv::Mat &StruckCleared() { static cv::Mat m; return m; }
+/// A letter's stroke weight: its pixels per edge pixel (a bold letter's strokes are thicker).
+inline float StrokeWeight(const cv::Mat &m) {
+    const int n = cv::countNonZero(m);
+    if (n == 0) return 0.0f;
+    cv::Mat e;
+    cv::erode(m, e, cv::getStructuringElement(cv::MORPH_CROSS, cv::Size(3, 3)));
+    return (float)n / std::max(1, n - cv::countNonZero(e));
+}
+
+inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, const cv::Mat &erasedAll, int k, const TextRecognizer &recognize,
+                                      const cv::Mat &strike = cv::Mat()) {
     if (!recognize || cv::countNonZero(erasedAll) == 0) return;
 #ifdef INK_DEBUG
     int64 t0 = cv::getTickCount();
@@ -2615,6 +2645,9 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
     cv::Mat inkOrigNear;
     cv::dilate(inkOrig, inkOrigNear, cv::Mat::ones(3, 3, CV_8U));
     const cv::Mat vis = coreE & ~erased, visPaper = ~anyENear & ~erased;
+    // (a struck word's evidence: the original's print the pen never touched — the page's redraw of the letters
+    // under the strike is what is being judged)
+    const cv::Mat visO = (inkO > 0.45f) & ~erased;
     const cv::Mat hiddenInk = erased & inkOrig, hiddenPaper = erased & ~anyONear;
     // rules and table lines (long straight runs of ink): never a leftover of the pen here
     cv::Mat rulesNear;
@@ -2626,6 +2659,8 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
         cv::dilate(hR | vR, rulesNear, cv::Mat::ones(3, 3, CV_8U));
     }
 
+    cv::Mat strikeNear;
+    if (!strike.empty() && cv::countNonZero(strike) > 0) cv::dilate(strike, strikeNear, cv::Mat::ones(3, 3, CV_8U));
     std::vector<OcrLine> linesE = recognize(dst);
     if (linesE.empty()) return;
     std::vector<OcrLine> linesO = recognize(analysis);
@@ -2669,7 +2704,7 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
         li.height = Percentile(hs, 50);
         return li;
     };
-    struct Glyph { cv::Mat mask; cv::Rect src; int dy; float lineH; };
+    struct Glyph { cv::Mat mask; cv::Rect src; int dy; float lineH, weight; };
     std::map<std::string, std::vector<Glyph>> bank;
     auto wordColumns = [&](const std::vector<Column> &cols, const cv::Rect &box) {
         std::vector<const Column *> out;
@@ -2681,11 +2716,21 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
     };
     std::vector<std::vector<Column>> colsE(linesE.size());
     std::vector<LineInfo> infoE(linesE.size());
+    std::vector<float> lineW(linesE.size(), 0.0f);
     for (size_t li = 0; li < linesE.size(); li++) {
         const cv::Rect band = linesE[li].box & cv::Rect(0, 0, W, H);
         if (band.area() == 0) continue;
         colsE[li] = columnsIn(band, (float)band.height);
         infoE[li] = lineInfo(colsE[li]);
+        {
+            std::vector<float> ws;
+            for (const Column &col : colsE[li]) {
+                cv::Mat m = cv::Mat::zeros(col.box.size(), CV_8U);
+                for (int id : col.comps) m |= c.labels(col.box) == id;
+                ws.push_back(StrokeWeight(m));
+            }
+            if (!ws.empty()) lineW[li] = Percentile(ws, 50);
+        }
         if (linesE[li].readings.empty()) continue;
         for (const OcrWord &w : linesE[li].readings[0]) {
             std::vector<const Column *> wc = wordColumns(colsE[li], w.box);
@@ -2695,11 +2740,11 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
             if (cv::countNonZero(erasedNear(all & cv::Rect(0, 0, W, H)))) continue;   // clean words only
             for (size_t q = 0; q < wc.size(); q++) {
                 std::vector<Glyph> &v = bank[w.graphemes[q]];
-                if (v.size() >= 6) continue;
+                if (v.size() >= 12) continue;
                 const Column &col = *wc[q];
                 cv::Mat m = cv::Mat::zeros(col.box.size(), CV_8U);
                 for (int id : col.comps) m |= c.labels(col.box) == id;
-                v.push_back({m, col.box, col.box.y - (int)infoE[li].base, infoE[li].height});
+                v.push_back({m, col.box, col.box.y - (int)infoE[li].base, infoE[li].height, StrokeWeight(m)});
             }
         }
     }
@@ -2744,9 +2789,14 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
         for (const OcrWord &w : linesE[li].readings[0]) {
             const cv::Rect wb = w.box & cv::Rect(0, 0, W, H);
             if (wb.area() == 0 || cv::countNonZero(erased(wb)) < k) continue;   // not touched by the erase
+            // a word a strike runs through: its letters under the strike were drawn from the page's own letters
+            // already (StrikeExplain, GlyphUnder); what reading would add there is guesswork
+            const bool struck = !strikeNear.empty() && cv::countNonZero(strikeNear(wb)) > 0;
+            if (struck && !kReadStruck) continue;
             // the other readings of this word: alternatives of this line, and the original's words
             // over the same place
             std::vector<std::vector<std::string>> spellings{w.graphemes};
+            std::set<std::vector<std::string>> fromPage;
             std::vector<std::vector<std::string>> readings{w.graphemes};   // read as such, not mixed
             cv::Rect region = wb;
             auto consider = [&](const OcrWord &o) {
@@ -2778,12 +2828,29 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
                     add(LowerAscii(core));
                     if (!core.empty()) { auto v = LowerAscii(core); v[0] = core[0]; add(v); }
                 }
+                // (a struck word: what is read there is the redraw under the strike, letters may be wrong — the
+                // page's clean words up to half the letters away are candidates)
                 for (const auto &pw : pageWords) {
                     if (pw.size() < 3) continue;
-                    const int tol = std::max(1, (int)pw.size() / 4);
+                    bool same = false;
+                    for (const auto &sp : spellings) if (LowerAscii(sp) == pw) { same = true; break; }
+                    if (same) { fromPage.insert(pw); continue; }
+                    const int tol = struck ? ((int)pw.size() + 1) / 2 : std::max(1, (int)pw.size() / 4);
                     bool near = false;
                     for (const auto &sp : spellings) if (EditDistance(LowerAscii(LettersOnly(sp)), pw) <= tol) { near = true; break; }
-                    if (near) add(pw);
+                    if (!near) continue;
+                    add(pw);
+                    fromPage.insert(pw);
+                    // with the marks read before and after the word ("/you" is the slash and the word)
+                    const auto &g = w.graphemes;
+                    int a0 = -1, a1 = -1;
+                    for (int i = 0; i < (int)g.size(); i++) if (IsLetterGrapheme(g[i])) { if (a0 < 0) a0 = i; a1 = i; }
+                    if (struck && a0 >= 0 && (a0 > 0 || a1 < (int)g.size() - 1)) {
+                        std::vector<std::string> v(g.begin(), g.begin() + a0);
+                        v.insert(v.end(), pw.begin(), pw.end());
+                        v.insert(v.end(), g.begin() + a1 + 1, g.end());
+                        add(v);
+                    }
                 }
             }
             // the strip the word may occupy
@@ -2797,14 +2864,19 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
             {
                 cv::Rect band(wb.x, (int)(L.base - 1.8f * L.height), wb.width, (int)(2.6f * L.height));
                 band &= strip;
-                if (band.area() > 0) vis(band).copyTo(wordVis(band - strip.tl()));
+                if (band.area() > 0) (struck ? visO : vis)(band).copyTo(wordVis(band - strip.tl()));
             }
+            // under the strike only the original's paper is known (an "e"'s mouth beside the strike): the redraw
+            // there is no evidence
+            cv::Mat sStrike = struck ? strikeNear(strip).clone() : cv::Mat::zeros(strip.size(), CV_8U);
+            wordVis.setTo(0, sStrike);
             const int visCount = cv::countNonZero(wordVis);
             // score of a glyph pixel on each kind of evidence
             cv::Mat M = cv::Mat::zeros(strip.size(), CV_32F);
             M.setTo(2.0f, wordVis);
             M.setTo(-4.0f, visPaper(strip));
             M.setTo(0.3f, hiddenInk(strip));
+            M.setTo(0.0f, sStrike);
             M.setTo(-4.0f, hiddenPaper(strip));
             const int maxGap = (int)std::ceil(0.6f * L.height);
             struct Placement { int x, y; const Glyph *g; };
@@ -2819,6 +2891,12 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
                     if (it != bank.end())
                         for (const Glyph &g : it->second)
                             if (std::fabs(g.lineH - L.height) <= 0.15f * L.height) options[q].push_back(&g);
+                    // a struck word is drawn anew: in its line's weight (not a bold heading's letters of its size)
+                    if (struck && lineW[li] > 0) {
+                        std::vector<const Glyph *> same;
+                        for (const Glyph *g : options[q]) if (std::fabs(g->weight - lineW[li]) <= 0.2f * lineW[li]) same.push_back(g);
+                        if (!same.empty()) options[q] = same;
+                    }
                     ok = !options[q].empty();
                 }
                 if (!ok) continue;
@@ -2885,7 +2963,7 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
                     for (int i = 1; i < cr.count; i++) if (nearPen[i] > 0 && cr.area[i] <= L.height * L.height) remnant += cr.area[i];
                 }
                 const float explained = visCount - remnant > 0 ? (float)cv::countNonZero(coveredNear & wordVis) / (visCount - remnant) : 0.0f;
-                const float contra = (float)cv::countNonZero(covered & (visPaper(strip) | hiddenPaper(strip))) / std::max(1, glyphPx);
+                const float contra = (float)cv::countNonZero(covered & (hiddenPaper(strip) | (visPaper(strip) & ~sStrike))) / std::max(1, glyphPx);
                 const float total = prev[end] - 2.0f * visCount;
 #ifdef INK_DEBUG
                 {
@@ -2898,10 +2976,14 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
                 // the pixels it would put back: erased ones that were ink in the original — of letters
                 // only: a mark wholly under the pen (a dot, a comma, a dash) fits any pen stroke
                 cv::Mat paint = cv::Mat::zeros(strip.size(), CV_8U);
-                for (const Placement &p : pl) {
+                for (size_t pi = 0; pi < pl.size(); pi++) {
+                    const Placement &p = pl[pi];
                     const cv::Rect r(p.x, p.y, p.g->mask.cols, p.g->mask.rows);
                     const bool seen = cv::countNonZero(p.g->mask & wordVis(r)) > 0;
                     if (!seen && p.g->mask.rows < 0.6f * L.height) continue;
+                    // a bracket or slash read where nothing of it shows is a pen loop or tick the
+                    // recogniser took for one ("(Is)" round a circled word)
+                    if (!seen && std::none_of(sp[pi].begin(), sp[pi].end(), [](char c) { return std::isalnum((unsigned char)c) || (unsigned char)c >= 0x80; })) continue;
                     paint(r) |= p.g->mask & erased(r + strip.tl()) & inkOrigNear(r + strip.tl());
                 }
                 // and the ink it leaves unexplained beside the erase: once the word's letters are known,
@@ -2968,10 +3050,90 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
                 merged.leftover &= answers[q]->leftover;
             }
             const Fit *chosen = &merged;
+            // a struck word: a clean word of this page that fits about as well as the best is the word (what is
+            // read there is the redraw; under the strike "o" and "e" are alike) — with the marks read beside the
+            // word, only a change the strike explains (a third of the letters read as they are, the others
+            // under the strike), and no worse than the word as read. Its letters replace the word's old ink.
+            const Fit *pageFit = nullptr;
+            if (struck) {
+                auto marks = [](const std::vector<std::string> &g) {
+                    std::vector<std::string> o;
+                    for (const auto &t : g) if (!IsLetterGrapheme(t)) o.push_back(t);
+                    return o;
+                };
+                const auto read = LowerAscii(LettersOnly(w.graphemes));
+                auto underStrike = [&](const Fit &f, int q) {
+                    int seen = -1;
+                    for (size_t i = 0; i < f.spelling.size(); i++) {
+                        if (!IsLetterGrapheme(f.spelling[i])) continue;
+                        if (++seen != q) continue;
+                        const Placement &p = f.pl[i];
+                        const cv::Rect r(p.x, p.y, p.g->mask.cols, p.g->mask.rows);
+                        const int n = cv::countNonZero(p.g->mask);
+                        return n > 0 && cv::countNonZero(p.g->mask & sStrike(r)) >= 0.15 * n;
+                    }
+                    return false;
+                };
+                auto strikeExplains = [&](const Fit &f) {
+                    const auto pw = LowerAscii(LettersOnly(f.spelling));
+                    if (pw == read) return false;
+                    int clear = 0;
+                    for (size_t i = 0; i < pw.size() && i < read.size(); i++) if (pw[i] == read[i]) clear++;
+                    if (clear < 1 || 3 * clear < (int)pw.size()) return false;
+                    if (pw.size() == read.size()) {
+                        for (size_t i = 0; i < pw.size(); i++) if (pw[i] != read[i] && !underStrike(f, (int)i)) return false;
+                        return true;
+                    }
+                    if (pw.size() == read.size() + 1) {
+                        for (size_t at = 0; at < pw.size(); at++) {
+                            if (!underStrike(f, (int)at)) continue;
+                            bool ok = true;
+                            for (size_t i = 0, j = 0; i < pw.size() && ok; i++) {
+                                if (i == at) continue;
+                                if (pw[i] != read[j] && !underStrike(f, (int)i)) ok = false;
+                                j++;
+                            }
+                            if (ok) return true;
+                        }
+                    }
+                    return false;
+                };
+                for (const Fit *f : answers) {
+                    if (!fromPage.count(LowerAscii(LettersOnly(f->spelling))) || marks(f->spelling) != marks(w.graphemes)) continue;
+                    if (f->total < bestTotal - 0.25f * L.height || !strikeExplains(*f)) continue;
+                    bool worse = false;
+                    for (const Fit *g : answers) if (LowerAscii(LettersOnly(g->spelling)) == read && g->total > f->total) worse = true;
+                    if (worse) continue;
+                    if (!pageFit || f->total > pageFit->total) pageFit = f;
+                }
+                if (!pageFit) continue;   // a struck word only gives way to a word the page prints
+            }
+            Fit pageMerged;
+            if (pageFit) {
+                pageMerged = *pageFit;
+                pageMerged.leftover = pageFit->leftover.clone();
+                cv::Mat cov = cv::Mat::zeros(strip.size(), CV_8U);
+                for (const Placement &p : pageMerged.pl) cov(cv::Rect(p.x, p.y, p.g->mask.cols, p.g->mask.rows)) |= p.g->mask;
+                // the whole word is the page's letters now: what of the old ink they do not cover goes (the redraw,
+                // the strike's rest, an old stroke a pixel off — two strokes read bold)...
+                cv::Rect box(wb.x, (int)(L.base - 1.8f * L.height), wb.width, (int)(2.6f * L.height));
+                box &= strip;
+                if (box.area() > 0) {
+                    const cv::Rect b = box - strip.tl();
+                    cv::Mat keepOut = cv::Mat::zeros(strip.size(), CV_8U);
+                    keepOut(b).setTo(255, ~cov(b) & ~rulesNear(box));
+                    pageMerged.leftover |= keepOut & anyE(strip);
+                    // ...and stays paper through the passes' final print restore (the mask still has the old letters)
+                    cv::Mat &cl = StruckCleared();
+                    if (cl.size() != dst.size()) cl = cv::Mat::zeros(dst.size(), CV_8U);
+                    cl(strip) |= keepOut;
+                }
+                chosen = &pageMerged;
+            }
             // ...unless one of them, as the recogniser READ it, restores everything the others do and
             // more: they only leave out strokes it has ("hạn:" / "hạng", "Tong" / "Tổng" — the original
             // saw the "g" and the circumflex under the pen)
-            if (answers.size() > 1)
+            if (answers.size() > 1 && !pageFit)
                 for (const Fit *f : answers) {
                     if (std::find(readings.begin(), readings.end(), f->spelling) == readings.end()) continue;
                     // (and only one the page does not contradict, fitting about as well as the best:
@@ -3280,6 +3442,17 @@ inline cv::Mat LevelRules(const cv::Mat &ink, const cv::Mat &handwriting, int k,
 /// re-joined as a printed rule (optional).
 inline cv::Mat EraseHandwriting(const cv::Mat &target, const cv::Mat &analysis, const cv::Mat &handwriting, const cv::Mat &print, const cv::Mat &overlap,
                                 const TextRecognizer &recognize = nullptr, const cv::Mat &strike = cv::Mat()) {
+    InkLap lap;
+    // the original page is read (text recognition, ~3 s) on its own thread from the start, while
+    // the erase runs: the restore by reading needs it only at the end. Same reading, same result
+    std::shared_future<std::vector<OcrLine>> originalReading;
+    if (recognize) {
+        const cv::Mat page = analysis;
+        originalReading = std::async(std::launch::async, [recognize, page] { return recognize(page); }).share();
+    }
+    const TextRecognizer readPage = !recognize ? TextRecognizer() : TextRecognizer([&](const cv::Mat &bgr) {
+        return bgr.data == analysis.data ? originalReading.get() : recognize(bgr);
+    });
     const int k = StrokeUnit(target);
     const double s = k / 9.0;   // the window sizes below were measured at k = 9 (a 4032 px photo)
     cv::Mat dst = target.clone();
@@ -3300,13 +3473,18 @@ inline cv::Mat EraseHandwriting(const cv::Mat &target, const cv::Mat &analysis, 
     // never this straight for 20 stroke widths; a slight tilt is tolerated by a 1 px vertical
     // smear), judged as whole lines: a rule runs well beyond the handwriting written on it, a
     // straight hand-drawn strike-through lies (almost) entirely within the handwriting.
-    cv::Mat pageRules;
+    cv::Mat pageRules, strikeBand;
     {
         OpticalDensity dAll = DensityInRoi(analysis, paperSmall, cv::Rect(0, 0, analysis.cols, analysis.rows));
         // (and vertical ones — a table's column borders an answer was written across — on the
         // transposed page)
         cv::Mat vertical = LevelRules(dAll.ink.t(), handwriting.t(), k, true).t();
         pageRules = LevelRules(dAll.ink, handwriting, k) | vertical;
+        // a level pen strike through printed words (the mask's strike layer) is no printed rule to re-join
+        if (!strike.empty() && cv::countNonZero(strike) > 0) {
+            cv::dilate(strike, strikeBand, cv::Mat::ones(3, 3, CV_8U));
+            pageRules &= ~strikeBand;
+        }
 #ifdef INK_DEBUG
         cv::imwrite("/tmp/ink_rules.png", pageRules);
         cv::imwrite("/tmp/ink_dink.png", dAll.ink);
@@ -3341,7 +3519,9 @@ inline cv::Mat EraseHandwriting(const cv::Mat &target, const cv::Mat &analysis, 
             cv::morphologyEx(closed, runs, cv::MORPH_OPEN, cv::Mat::ones(1, l2, CV_8U));
             cv::morphologyEx(runs, thick, cv::MORPH_OPEN, cv::Mat::ones(std::max(3, k) | 1, 1, CV_8U));
             cv::dilate(thick, thickNear, cv::Mat::ones(3, 3, CV_8U));
-            restoreMask |= runs & ~thickNear & area;
+            cv::Mat joined = runs & ~thickNear & area;
+            if (!strikeBand.empty()) joined &= ~strikeBand(roi);
+            restoreMask |= joined;
         }
         // printed rules the pen wrote ALONG (fill-in blanks) — found page-wide, see below
         restoreMask |= pageRules(roi) & area;
@@ -3485,24 +3665,24 @@ inline cv::Mat EraseHandwriting(const cv::Mat &target, const cv::Mat &analysis, 
 #endif
         bright.copyTo(dst, cleanMask);
     }
+    lap("erase.rebuild+cleanup");
     const cv::Mat beforeRepair = dst.clone();
     // a strike-through's own pixels are no lost print: the repairs below, which rebuild letters the
-    // erase took (and re-spell words by reading the original, where the struck word misreads),
-    // leave the words it crossed as the line's removal left them
+    // erase took (and re-spell words by reading the original), do not draw it back; the letters it
+    // crossed are still mended
     cv::Mat erasedPrint = erasedAll;
-    if (!strike.empty() && cv::countNonZero(strike) > 0) {
-        cv::Mat near;
-        cv::dilate(strike, near, cv::Mat::ones(5, 5, CV_8U));
-        erasedPrint = erasedAll & ~near;
-    }
+    if (!strike.empty() && cv::countNonZero(strike) > 0) erasedPrint = erasedAll & ~strike;
 #ifndef INK_NO_REPAIR
     RepairPrintByExample(dst, erasedPrint, target, k);
+    lap("erase.repair");
 #endif
 #ifndef INK_NO_RETYPESET
     RetypesetPrint(dst, analysis, handwriting, print | overlap, k);
+    lap("erase.retypeset");
 #endif
 #ifndef INK_NO_RECOGNITION
-    RestorePrintByRecognition(dst, analysis, erasedPrint, k, recognize);
+    RestorePrintByRecognition(dst, analysis, erasedPrint, k, readPage, strike);
+    lap("erase.recognition");
 #endif
 #ifndef INK_NO_STRAY
     {
@@ -3525,6 +3705,7 @@ inline cv::Mat EraseHandwriting(const cv::Mat &target, const cv::Mat &analysis, 
             protect |= print & ~hwRim;
         }
         RemoveStrayInk(dst, erasedAll, handwriting, protect, bright, k);
+        lap("erase.stray");
     }
 #endif
     return dst;

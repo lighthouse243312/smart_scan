@@ -8,6 +8,22 @@ import UniformTypeIdentifiers
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // dev: INK_BENCH=<page.png> runs the app's mask + erase on that page, prints each step's time
+    // (INKTIME lines) and quits — for timing the pipeline in the simulator
+    if let page = ProcessInfo.processInfo.environment["INK_BENCH"] {
+      DispatchQueue.global(qos: .userInitiated).async {
+        let dir = (page as NSString).deletingLastPathComponent
+        let mask = dir + "/bench_mask.png", out = dir + "/bench_erased.png"
+        var t = Date()
+        let coverage = try? ImageProcessingOpenCV.segmentationMask(atPath: page, maskPath: mask, threshold: 0.44, colorDelta: 0.044)
+        FileHandle.standardError.write("INKTIME TOTAL.mask \(Int(Date().timeIntervalSince(t) * 1000)) coverage \(coverage ?? -1)\n".data(using: .utf8)!)
+        t = Date()
+        let passes = try? ImageProcessingOpenCV.eraseHandwriting(atPath: page, analysisPath: page, maskPath: mask, outputPath: out,
+                                                                  useModel: true, threshold: 0.44, colorDelta: 0.044)
+        FileHandle.standardError.write("INKTIME TOTAL.erase \(Int(Date().timeIntervalSince(t) * 1000)) passes \(passes ?? -1)\n".data(using: .utf8)!)
+        exit(0)
+      }
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

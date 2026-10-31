@@ -1,0 +1,55 @@
+# eye-confirmed pen loop segments the labels called print: <page> <tag> x0 y0 x1 y1 (label 1536 scale) note
+# pen = the tag's handwriting mask inside the box (the boxes hold only the loop stroke)
+c02_2 flp 150 1278 190 1295 top of the pen loop round "dog's"
+c02_2 flp 160 1319 172 1328 bottom of the pen loop round "dog's"
+c02_2 flp 125 1296 131 1302 pen loop round "dog's"
+c02_2 flp 192 1298 198 1303 pen loop round "dog's"
+c02_3 flp 712 188 723 206 pen loop round "D."
+# 2026-10-26: strike ends and a loop bottom the StrikeExplain trace takes (run sxe1), each seen by eye
+c14_3 sxe1 477 313 486 320 strike end / pen dash in word bank
+c14_3 sxe1 873 313 876 319 strike end / pen dash in word bank
+c14_3 sxe1 258 314 259 317 strike end / pen dash in word bank
+c14_3 sxe1 172 317 175 320 strike end / pen dash in word bank
+c14_3 sxe1 661 1214 666 1218 strike end / pen dash in word bank
+c10_3 sxe1 107 701 136 707 strike end on "bite"
+c10_3 sxe1 148 701 157 707 strike end on "bite"
+c10_3 sxe1 94 708 97 711 strike end on "bite"
+c06_3 sxe1 279 688 322 693 strike end in word bank
+c06_3 sxe1 337 688 338 689 strike end in word bank
+c06_3 sxe1 347 692 348 695 strike end in word bank
+c06_3 sxe1 761 694 762 695 strike end in word bank
+c06_3 sxe1 724 696 728 701 strike end in word bank
+c06_3 sxe1 742 696 743 697 strike end in word bank
+c06_3 sxe1 773 698 774 699 strike end in word bank
+c06_2 sxe1 282 1364 309 1370 bottom of pen loop round "book"
+# 2026-10-26: strike pixels the StrikeExplain pen-extension takes (run sxe2), each seen by eye
+c06_2 sxe2 273 842 275 843 strike ends on "day" / "birthday" (word bank)
+c06_2 sxe2 325 844 326 845 strike ends on "day" / "birthday" (word bank)
+c06_2 sxe2 250 850 251 851 strike ends on "day" / "birthday" (word bank)
+c11_4 sxe2 227 349 265 357 pen strike through "wave"
+c11_4 sxe2 208 354 215 356 pen strike through "wave"
+c16_2 sxe2 531 1115 551 1124 pen strike through "treasure"
+c16_2 sxe2 579 1115 583 1119 pen strike through "treasure"
+c16_2 sxe2 564 1118 570 1121 pen strike through "treasure"
+c16_2 sxe2 509 1120 520 1125 pen strike through "treasure"
+c06_2 sxe3 345 847 346 849 left tip of the pen strike through "box"
+# 2026-10-27: the same strikes as taken on the phone (run sxe4 = fse), each seen by eye
+c06_2 sxe4 446 849 447 850 pen strikes through "Those" / "This" (phone run)
+c06_2 sxe4 469 850 505 857 pen strikes through "Those" / "This" (phone run)
+c06_2 sxe4 98 1179 121 1187 pen strikes through "Those" / "This" (phone run)
+c11_4 sxe4 247 353 251 354 pen strike through "wave" (phone run)
+c16_2 sxe4 544 1120 545 1122 pen strike through "treasure" (phone run)
+c16_2 sxe4 517 1123 520 1124 pen strike through "treasure" (phone run)
+# 2026-10-27: strike-end flicks the hook rule takes (run gu3), each seen by eye: the pen's zigzag between "room" and "and", the tick after "ge"
+c14_3 gu3 864 309 883 323 pen flick at the start of the strike through "and" (phone run)
+c14_3 gu3 473 311 486 324 pen tick between "ge" and "fu" (phone run)
+# 2026-10-27: strikes the line rules take (run pe12: strikes beside an accepted strike on a text line, ink hanging below it), each seen by eye
+c06_2 pe12 190 843 237 865 pen strike through "my" (phone run)
+c06_2 pe12 102 1108 141 1124 pen strike through "off" (phone run)
+c06_2 pe12 156 1107 195 1128 pen line along the foot of "two" (phone run)
+c11_4 pe12 200 345 222 364 purple pen curl starting the strike through "wave" (phone run)
+c11_4 pe31 196 343 223 366 rest of the purple pen curl starting the strike through "wave" (phone run)
+c06_2 pe35 140 1178 177 1197 pen strike through "children" where it crosses the letters (phone run)
+c06_2 pe35 722 976 750 995 pen strike through "is" where it crosses the letters (phone run)
+c06_2 pe35 330 915 353 930 pen strike through "are" where it crosses the letters (phone run)
+c06_2 pe43 163 846 192 862 pen curl from "in" down to the "/" ending the strike (phone run)

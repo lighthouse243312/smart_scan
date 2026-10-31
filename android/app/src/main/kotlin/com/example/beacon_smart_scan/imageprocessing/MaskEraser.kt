@@ -10,7 +10,7 @@ import org.opencv.imgproc.Imgproc
  */
 object MaskEraser {
     /** [grid]: draw grid paper again here (the multi-pass erase does it once, last). */
-    fun erase(inputPath: String, analysisPath: String, maskPath: String, outputPath: String, grid: Boolean = true): Map<String, Any> {
+    fun erase(inputPath: String, analysisPath: String, maskPath: String, outputPath: String, grid: Boolean = true, read: Boolean = true): Map<String, Any> {
         val target = ImageIO.readOrThrow(inputPath)
         val analysis = ImageIO.readOrThrow(analysisPath)
         val layers = HandwritingMask.read(maskPath)
@@ -24,7 +24,7 @@ object MaskEraser {
                 Imgproc.resize(layers.overlap, layers.overlap, target.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
                 Imgproc.resize(layers.strike, layers.strike, target.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
             }
-            val dst = InkRefine.erase(target, analysis, layers.handwriting, layers.print, layers.overlap, MlKitTextRecognizer(), layers.strike)
+            val dst = InkRefine.erase(target, analysis, layers.handwriting, layers.print, layers.overlap, if (read) MlKitTextRecognizer() else null, layers.strike)
             // give back print / rules the erase took beyond the writing, clear the pen it left
             PrintRestore.restore(analysis, target, dst, layers.handwriting, layers.print)
             // rules the handwriting was written on: cleared of pen leftovers and drawn again

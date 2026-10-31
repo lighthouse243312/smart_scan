@@ -25,6 +25,8 @@ import kotlin.math.sqrt
  */
 object PrintRetypeset {
     private const val CLIPPED_OD = 1.6
+    /** A second-pass glyph confirmed beside print has at least this share of its confirming ink in the print mask. */
+    private const val MIN_IN_PRINT = 0.3f
 
     private class Member(val i: Int, val x: Int, val y: Int, val w: Int, val h: Int, val clean: Boolean)
     private class Line(val m: ArrayList<Member>, var h: Float, var cy: Float) { var base = 0; var cap = 0 }
@@ -414,7 +416,9 @@ object PrintRetypeset {
                     if (side.width <= 0) continue
                     val t = textEvidence.submat(side); if (Core.countNonZero(t) >= 3) besidePrint = true; t.release()
                 }
-                nm >= 0.6f * visInk && ((ratio >= 0.5f && mp <= 0.2f && nm >= 20 * area && besidePrint) || (inPrint >= 0.8f && nm >= 12 * area && mp <= 0.3f))
+                // (and (a) only on ink the mask calls print in part: a black pen's stroke beside a printed letter —
+                // the loop round a circled "B." — is print-coloured too, with nothing of print in it)
+                nm >= 0.6f * visInk && ((ratio >= 0.5f && mp <= 0.2f && nm >= 20 * area && besidePrint && inPrint >= MIN_IN_PRINT) || (inPrint >= 0.8f && nm >= 12 * area && mp <= 0.3f))
             }
             if (!ok) return
             // the glyph must leave no visible print in its box unexplained (an "e" pasted where an

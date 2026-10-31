@@ -26,9 +26,11 @@ static const int kWorkLong = 1536;
 static const int kMinLines = 8;
 static const int kBand = 64;
 /// Prominence of the column profile's periodic peak that makes the page grid paper.
-static const double kMinRhythm = 0.25;
+static const double kMinRhythm = 0.22;
 /// A grid's pitch at the working scale at most (px); wider repeats are table columns.
 static const int kMaxPitch = 40;
+/// ...and at least this (px): finer repeats are the strokes of printed letters (6-7 px).
+static const int kMinPitch = 10;
 
 /// A straight line: across = a·t + b for t in [t0, t1] (t runs along it).
 struct Line {
@@ -90,7 +92,7 @@ inline void VerticalRhythm(const std::vector<float> &dark, const std::vector<cha
     if (ac[0] <= 1e-12) return;
     const double a0 = ac[0];
     for (double &v : ac) v /= a0;
-    for (int l = 6; l < maxLag; l++) {
+    for (int l = kMinPitch; l < maxLag; l++) {
         if (ac[l] < ac[l - 1] || ac[l] < ac[l + 1]) continue;
         double lo = 1e300; for (int q = 1; q < l; q++) lo = std::min(lo, ac[q]);
         if (ac[l] - lo > prominence) { prominence = ac[l] - lo; pitch = l; }
@@ -228,6 +230,25 @@ inline std::vector<Line> Dedupe(const std::vector<Line> &lines, int along) {
     return out;
 }
 
+/// The sheet of paper, not the desk around it: bright (a quarter below the page's bright paper at
+/// most) and nearly colourless (median saturation under 60).
+inline std::vector<char> Sheet(const cv::Mat &bgr) {
+    cv::Mat g, hsv, sat;
+    cv::cvtColor(bgr, g, cv::COLOR_BGR2GRAY);
+    const std::vector<float> pa = Floats(Paper(g));
+    cv::cvtColor(bgr, hsv, cv::COLOR_BGR2HSV);
+    cv::extractChannel(hsv, sat, 1);
+    cv::medianBlur(sat, sat, 31);
+    const std::vector<uchar> sa = Bytes(sat);
+    std::vector<float> sorted = pa;
+    const size_t q = std::min(sorted.size() - 1, (size_t)(sorted.size() * 0.9));
+    std::nth_element(sorted.begin(), sorted.begin() + q, sorted.end());
+    const float bright = sorted[q];
+    std::vector<char> out(pa.size());
+    for (size_t i = 0; i < pa.size(); i++) out[i] = pa[i] >= 0.75f * bright && sa[i] < 60;
+    return out;
+}
+
 inline int LowerBound(const std::vector<int> &v, int x) {
     return (int)(std::lower_bound(v.begin(), v.end(), x) - v.begin());
 }
@@ -239,7 +260,12 @@ inline int Paint(const cv::Mat &original, cv::Mat &dst, const cv::Mat &handwriti
     cv::Mat zoneF, farM;
     cv::dilate(handwriting, zoneF, cv::Mat::ones(2 * k + 1, 2 * k + 1, CV_8U));
     cv::dilate(zoneF, farM, cv::Mat::ones(5, 5, CV_8U));
-    const std::vector<uchar> zone = Bytes(zoneF), nearZone = Bytes(farM);
+    std::vector<uchar> zone = Bytes(zoneF);
+    const std::vector<uchar> nearZone = Bytes(farM);
+    {   // the sheet only
+        const std::vector<char> sh = Sheet(original);
+        for (int i = 0; i < n; i++) if (!sh[i]) zone[i] = 0;
+    }
     // the erased area cleaned to the paper's own colour first (no grey eraser haze under the lines);
     // print and the ink the erase kept stay as they are
     std::vector<float> pap[3], outF[3];
@@ -392,8 +418,9 @@ inline void Apply(const cv::Mat &original, cv::Mat &dst, const cv::Mat &handwrit
         cv::resize(handwriting, hs, sz, 0, 0, cv::INTER_NEAREST);
         cv::dilate(hs, zone, cv::Mat::ones(2 * k + 1, 2 * k + 1, CV_8U));
         const std::vector<uchar> zb = Bytes(zone);
+        const std::vector<char> sheet = Sheet(o);
         clean.resize(zb.size());
-        for (size_t i = 0; i < zb.size(); i++) clean[i] = zb[i] == 0;
+        for (size_t i = 0; i < zb.size(); i++) clean[i] = zb[i] == 0 && sheet[i];
     }
     // grid paper: the faint vertical lines repeat at one pitch across the clean page — a clear
     // periodic peak in the column profile of thin dark lines. Text, tables and answer lines have no

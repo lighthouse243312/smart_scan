@@ -1,0 +1,3 @@
+# eye-confirmed printed letters the labels called handwriting: <page> x0 y0 x1 y1 (label 1536 scale) note
+c14_1 455 1003 497 1023 "e of" in "picture of animals", clean print
+c10_2 636 1345 670 1366 "6 o" in "at 6 o'clock", clean print

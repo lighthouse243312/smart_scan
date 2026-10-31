@@ -34,9 +34,11 @@ object GridRedraw {
     private const val MIN_LINES = 8
     private const val BAND = 64
     /** Prominence of the column profile's periodic peak that makes the page grid paper. */
-    private const val MIN_RHYTHM = 0.25
+    private const val MIN_RHYTHM = 0.22
     /** A grid's pitch at the working scale at most (px); wider repeats are table columns. */
     private const val MAX_PITCH = 40
+    /** ...and at least this (px): finer repeats are the strokes of printed letters. */
+    private const val MIN_PITCH = 10
 
     /** A straight line: across = a·t + b for t in [t0, t1] (t runs along it). */
     private class Line(val a: Double, val b: Double, var t0: Double, var t1: Double)
@@ -65,13 +67,14 @@ object GridRedraw {
             val hs = Mat(); Imgproc.resize(handwriting, hs, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_NEAREST)
             val zone = Mat(); Imgproc.dilate(hs, zone, Mat.ones(2 * k + 1, 2 * k + 1, CvType.CV_8U))
             val zb = ByteArray(w * h); zone.get(0, 0, zb)
-            clean = BooleanArray(w * h) { zb[it].toInt() == 0 }
+            val sheet = sheet(o)
+            clean = BooleanArray(w * h) { zb[it].toInt() == 0 && sheet[it] }
             listOf(o, g, p, gf, d, hs, zone).forEach { it.release() }
         }
         // grid paper: the faint vertical lines repeat at one pitch across the clean page — a
         // clear periodic peak in the column profile of thin dark lines. Text, tables and answer
-        // lines have no such vertical rhythm (measured on 30 pages: grid pages 0.31-0.72, the
-        // others at most 0.20)
+        // lines have no such vertical rhythm (measured on 30 pages, on the sheet: grid pages
+        // 0.27-0.72, the others at most 0.15 — a wooden desk's grain beside the sheet is rhythmic too)
         val (prom, pitch) = verticalRhythm(dark, clean, w, h)
         report = String.format(java.util.Locale.US, "grid: rhythm %.2f at %d px", prom, pitch)
         if (prom < MIN_RHYTHM || pitch > MAX_PITCH) { report += " (not grid paper)\n"; return }
@@ -113,6 +116,7 @@ object GridRedraw {
         val n = fw * fh
         val zoneF = Mat(); Imgproc.dilate(handwriting, zoneF, Mat.ones(2 * k + 1, 2 * k + 1, CvType.CV_8U))
         val zone = ByteArray(n); zoneF.get(0, 0, zone)
+        run { val sh = sheet(original); for (i in 0 until n) if (!sh[i]) zone[i] = 0 }   // the sheet only
         val farM = Mat(); Imgproc.dilate(zoneF, farM, Mat.ones(5, 5, CvType.CV_8U)); zoneF.release()
         val nearZone = ByteArray(n); farM.get(0, 0, nearZone); farM.release()
         // the erased area cleaned to the paper's own colour first (no grey eraser haze under the
@@ -245,12 +249,30 @@ object GridRedraw {
         if (ac[0] <= 1e-12) return Pair(0.0, 0)
         for (l in ac.indices) ac[l] /= ac[0]
         var best = 0.0; var lag = 0
-        for (l in 6 until maxLag) {
+        // (from 10 px: printed text has a rhythm of its own at its stroke spacing, 6-7 px at this
+        // scale; a grid's squares measure 13-18)
+        for (l in MIN_PITCH until maxLag) {
             if (ac[l] < ac[l - 1] || ac[l] < ac[l + 1]) continue
             var lo = Double.MAX_VALUE; for (q in 1 until l) lo = min(lo, ac[q])
             if (ac[l] - lo > best) { best = ac[l] - lo; lag = l }
         }
         return Pair(best, lag)
+    }
+
+    /**
+     * The sheet of paper, not the desk around it: bright (a quarter below the page's bright paper at
+     * most) and nearly colourless (median saturation under 60).
+     */
+    private fun sheet(bgr: Mat): BooleanArray {
+        val n = bgr.cols() * bgr.rows()
+        val g = Mat(); Imgproc.cvtColor(bgr, g, Imgproc.COLOR_BGR2GRAY)
+        val p = paper(g); val pa = FloatArray(n); p.get(0, 0, pa)
+        val hsv = Mat(); Imgproc.cvtColor(bgr, hsv, Imgproc.COLOR_BGR2HSV)
+        val sat = Mat(); Core.extractChannel(hsv, sat, 1); Imgproc.medianBlur(sat, sat, 31)
+        val sa = ByteArray(n); sat.get(0, 0, sa)
+        listOf(g, p, hsv, sat).forEach { it.release() }
+        val bright = pa.copyOf().also { it.sort() }[(n * 0.9).toInt().coerceAtMost(n - 1)]
+        return BooleanArray(n) { pa[it] >= 0.75f * bright && (sa[it].toInt() and 0xff) < 60 }
     }
 
     /** The paper's brightness: a wide median over the page with its strokes closed away. */

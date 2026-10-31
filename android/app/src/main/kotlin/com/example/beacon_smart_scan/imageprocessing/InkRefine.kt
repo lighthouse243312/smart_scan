@@ -952,6 +952,10 @@ object InkRefine {
             releasing(inkT, hwT, verticalT, vertical) {}
             dAll.release()
         }
+        // a level pen strike through printed words (the mask's strike layer) is no printed rule to re-join
+        val strikeBand: Mat? = if (strike != null && !strike.empty() && Core.countNonZero(strike) > 0)
+            dilate(strike, Mat.ones(3, 3, CvType.CV_8U)).also { b -> val nb = not(b); Core.bitwise_and(pageRules, nb, pageRules); nb.release() }
+        else null
         try {
             for (roi in regionsOf(handwriting, margin)) {
                 val d = densityInRoi(analysis, paperSmall, roi)
@@ -979,7 +983,9 @@ object InkRefine {
                     Imgproc.morphologyEx(closed, runs, Imgproc.MORPH_OPEN, Mat.ones(1, l2, CvType.CV_8U))
                     Imgproc.morphologyEx(runs, thick, Imgproc.MORPH_OPEN, Mat.ones(max(3, k) or 1, 1, CvType.CV_8U))
                     val thickNear = dilate(thick, Mat.ones(3, 3, CvType.CV_8U))
-                    restoreMask = or(restoreMask, and(and(runs, not(thickNear)), area))
+                    var joined = and(and(runs, not(thickNear)), area)
+                    strikeBand?.let { val sb = it.submat(roi); joined = and(joined, not(sb)); sb.release() }
+                    restoreMask = or(restoreMask, joined)
                     releasing(prInk, closed, runs, thick, thickNear) {}
                 }
                 run {
@@ -1066,14 +1072,15 @@ object InkRefine {
                 collectNative()
             }
             dump("1_rebuild", dst)
+            dump("0_pagerules", pageRules); dump("0_restored", restoredAll)
             cleanupLeftovers(dst, erasedAll, restoredAll, handwriting, print, overlap, targetPaperSmallBright, k)
             dump("2_cleanup", dst)
             val beforeRepair = dst.clone()
             // a strike-through's own pixels are no lost print: the repairs below, which rebuild
-            // letters the erase took (and re-spell words by reading the original, where the struck
-            // word misreads), leave the words it crossed as the line's removal left them
+            // letters the erase took (and re-spell words by reading the original), do not draw it
+            // back; the letters it crossed are still mended
             val erasedPrint = if (strike != null && !strike.empty() && Core.countNonZero(strike) > 0) {
-                val sz = dilate(strike, Mat.ones(5, 5, CvType.CV_8U)); val nz = not(sz); val r = and(erasedAll, nz); sz.release(); nz.release(); r
+                val nz = not(strike); val r = and(erasedAll, nz); nz.release(); r
             } else erasedAll
             PrintRepair.repairByExample(dst, erasedPrint, target, k)
             dump("3_repair", dst)
@@ -1083,7 +1090,7 @@ object InkRefine {
             printOrOverlap.release()
             dump("4_retypeset", dst)
             // printed letters the pen hid entirely, restored by reading them
-            PrintRecognition.restore(dst, analysis, erasedPrint, k, recognizer)
+            PrintRecognition.restore(dst, analysis, erasedPrint, k, recognizer, strike)
             if (erasedPrint !== erasedAll) erasedPrint.release()
             dump("5_recognition", dst)
             // stray ink review; print put back by the repair steps is protected like restored print
@@ -1110,7 +1117,7 @@ object InkRefine {
                 releasing(changed, protect, bright, beforeRepair) {}
             }
         } finally {
-            paperSmall.release(); targetSmall.release(); targetPaperSmall.release(); pageRules.release(); erasedAll.release()
+            paperSmall.release(); targetSmall.release(); targetPaperSmall.release(); pageRules.release(); erasedAll.release(); strikeBand?.release()
             restoredAll.release(); targetPaperSmallBright.release()
         }
         return dst

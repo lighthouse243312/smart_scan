@@ -106,7 +106,8 @@ object HandwritingMask {
     /** Print within this many pixels of handwriting may be its rim (see [strokesTouchingPrint]). */
     private const val RIM_CLEAR = 2
 
-    fun write(handwriting: Mat, print: Mat, overlap: Mat, path: String, strike: Mat? = null) {
+    /** [glyphs]: print under the pen a page letter shows (GlyphUnder), kept whatever print lies beside it. */
+    fun write(handwriting: Mat, print: Mat, overlap: Mat, path: String, strike: Mat? = null, glyphs: Mat? = null) {
         val red = Mat.zeros(handwriting.size(), CvType.CV_8UC1)
         val alpha = Mat.zeros(handwriting.size(), CvType.CV_8UC1)
         val blue = Mat()
@@ -116,20 +117,18 @@ object HandwritingMask {
         releasing(red, alpha, blue, notHw, under, file) {
             red.setTo(Scalar(255.0), handwriting)
             alpha.setTo(Scalar(OVERLAY_ALPHA), handwriting)
-            if (strike != null && !strike.empty()) {
-                val s = Mat(); Core.bitwise_and(strike, handwriting, s); alpha.setTo(Scalar(STRIKE_ALPHA), s); s.release()
-            }
             // print layer = print with no handwriting on it, pixel by pixel: a pixel both layers
             // claim is print only as print under the pen (the overlap layer, kept apart so it shows
             // yellow, not white). Upstream steps that vote per ink component can leave a pen pixel
             // flagged print too — pen digits fused with a table's grid make one huge mostly-print
             // component — and the erase would then keep and restore it.
-            if (consistent) {
-                Core.bitwise_not(handwriting, notHw)
-                Core.bitwise_and(print, notHw, blue)
-                printThroughPen(overlap, blue, handwriting, InkAnalysis.strokeUnit(handwriting.cols(), handwriting.rows()), under)
-            } else {
-                Core.bitwise_not(overlap, notHw); Core.bitwise_and(print, notHw, blue); overlap.copyTo(under)
+            printLayers(handwriting, print, overlap, blue, under)
+            if (glyphs != null && !glyphs.empty()) { val g = Mat(); Core.bitwise_and(glyphs, handwriting, g); Core.bitwise_or(under, g, under); g.release() }
+            // the strike layer: the pen's own pixels, not the print under it (redrawn)
+            if (strike != null && !strike.empty()) {
+                val s = Mat(); Core.bitwise_and(strike, handwriting, s)
+                val nu = Mat(); Core.bitwise_not(under, nu); Core.bitwise_and(s, nu, s); nu.release()
+                alpha.setTo(Scalar(STRIKE_ALPHA), s); s.release()
             }
             Core.merge(listOf(blue, under, red, alpha), file)
             ImageIO.writeOrThrow(file, path)
@@ -173,7 +172,20 @@ object HandwritingMask {
      * on a rule does not — the model's print layer bleeds onto it, and restoring it left dashes and
      * pieces of the digits behind. Mirrors PrintThroughPen in ios/Runner/ImageProcessingOpenCV.mm.
      */
-    private fun printThroughPen(overlap: Mat, purePrint: Mat, handwriting: Mat, k: Int, out: Mat) {
+    /** The file's two print layers: [blue] print with no pen on it, [under] print through the pen. */
+    internal fun printLayers(handwriting: Mat, print: Mat, overlap: Mat, blue: Mat, under: Mat) {
+        val notHw = Mat()
+        if (consistent) {
+            Core.bitwise_not(handwriting, notHw)
+            Core.bitwise_and(print, notHw, blue)
+            printThroughPen(overlap, blue, handwriting, InkAnalysis.strokeUnit(handwriting.cols(), handwriting.rows()), under)
+        } else {
+            Core.bitwise_not(overlap, notHw); Core.bitwise_and(print, notHw, blue); overlap.copyTo(under)
+        }
+        notHw.release()
+    }
+
+    internal fun printThroughPen(overlap: Mat, purePrint: Mat, handwriting: Mat, k: Int, out: Mat) {
         val d = 2 * k
         val sides = listOf(
             Pair(Size((d + 1).toDouble(), 1.0), org.opencv.core.Point(d.toDouble(), 0.0)),   // print to the left

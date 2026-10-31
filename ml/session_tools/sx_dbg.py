@@ -1,0 +1,192 @@
+# StrikeExplain prototype: straight lines through print, separated from the letters by the page's own
+# printed font. Returns (pen, cover): pen = ink of the lines no glyph explains; cover = glyph-explained ink.
+import numpy as np, cv2
+
+def explain(img, BAND=5, HB=1, HIT=0.97, RD=1, EX=0.1, EXACT=0.8, MORE=2, SB=1, maxLen=12, printMask=None, THRU=0.3, DENSE=0.3, ALIGN=0.6, LIFT=-0.05, SHOW=0.4, RULE=10, BOLD=1.35, BAND0=0.2, BAND1=0.85, CURVE=0.35, ONE=0.9, RULELEN=14, GAP=0.5, BASE=0.0, CHROMA=8, MINLEN=2.0, RULED=1.0, ULINE=0.15, DBG=False, withLines=False):
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY); H, W = g.shape
+    bg = cv2.morphologyEx(g, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+    ink = ((bg.astype(int) - g) > 60).astype(np.uint8)
+    n, l, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    hs = sorted(st[k][3] for k in range(1, n) if st[k][4] >= 15 and st[k][3] < H / 20)
+    if not hs: return np.zeros_like(ink), np.zeros_like(ink)
+    th = hs[len(hs) // 2]
+    L = int(round(1.6 * th)); seg = np.zeros_like(ink)
+    for a in np.arange(-12, 12.1, 2):
+        k = np.zeros((L + 2, L + 2), np.uint8); c = (L + 1) / 2; t = np.tan(np.radians(a))
+        for x in range(L): k[int(round(c + (x - c) * t)), x] = 1
+        seg |= cv2.morphologyEx(ink, cv2.MORPH_OPEN, k)
+    segD = cv2.dilate(seg, np.ones((3, 3), np.uint8))
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2Lab).astype(np.float32)
+    chroma = cv2.blur(np.hypot(lab[..., 1] - 128, lab[..., 2] - 128), (3, 3))
+    # printed rules and frame edges: long nearly level runs of ink once small breaks are bridged
+    rules = np.zeros_like(ink); bridged = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8))
+    LR = int(RULELEN * th)
+    for a in (-2, -1, 0, 1, 2):
+        k = np.zeros((LR // 20 * 2 + 3, LR), np.uint8); c = k.shape[0] // 2; t = np.tan(np.radians(a))
+        for x in range(LR): k[int(round(c + (x - LR / 2) * t)), x] = 1
+        rules |= cv2.morphologyEx(bridged, cv2.MORPH_OPEN, k)
+    rules = cv2.dilate(rules, np.ones((3, 3), np.uint8)) & ink
+    def shp(m):
+        v = cv2.resize(m.astype(np.float32), (16, 16), interpolation=cv2.INTER_AREA).ravel(); return v / (np.linalg.norm(v) + 1e-6)
+    cand = []
+    for k in range(1, n):
+        x, y, w, h, a = st[k]
+        if a < 12 or h < 0.4 * th or h > 1.7 * th or w > 2.2 * th: continue
+        m = (l[y:y + h, x:x + w] == k)
+        if (segD[y:y + h, x:x + w] & m).any(): continue
+        if printMask is not None and (printMask[y:y + h, x:x + w][m] > 0).mean() < 0.5: continue
+        cand.append((w, h, shp(m), m))
+    bank = []
+    V = np.array([c[2] for c in cand]) if cand else np.zeros((0, 256))
+    for i, (w, h, v, m) in enumerate(cand):
+        sim = V @ v
+        tw = sum(1 for j in np.nonzero(sim > 0.93)[0] if j != i and abs(cand[j][0] - w) <= 1 and abs(cand[j][1] - h) <= 1)
+        if tw >= 2 and not any(abs(b.shape[1] - w) <= 1 and abs(b.shape[0] - h) <= 1 and shp(b) @ v > 0.97 for b in bank): bank.append(m)
+    def weight(m):
+        d = cv2.distanceTransform(np.pad(m.astype(np.uint8), 1), cv2.DIST_L2, 3); return 2 * d.max()
+    if not bank: return np.zeros_like(ink), np.zeros_like(ink)
+    ws = np.array([weight(b) for b in bank]); wm = np.median(ws)
+    def mweight(m):
+        m = np.pad(m.astype(np.uint8), 1); dt = cv2.distanceTransform(m, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        sk = (m > 0) & (dt >= cv2.dilate(dt, np.ones((3, 3), np.uint8))); return 2 * np.median(dt[sk])
+    bank = [b for b, x in zip(bank, ws) if abs(x - wm) <= 0.25 * wm]
+    wmed = np.median([mweight(b) for b in bank])
+    prep = []
+    for T in bank:
+        Tf = T.astype(np.float32); nT = Tf.sum()
+        hull = np.zeros(T.shape, np.uint8); cs, _ = cv2.findContours(T.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.fillPoly(hull, [cv2.convexHull(np.vstack(cs))], 1)
+        R = ((hull > 0) & (cv2.dilate(T.astype(np.uint8), np.ones((RD, RD), np.uint8)) == 0)).astype(np.float32)
+        prep.append((T, Tf, nT, R))
+    nS, lS, sS, _ = cv2.connectedComponentsWithStats(seg, connectivity=8)
+    pen = np.zeros_like(ink); prt = np.zeros_like(ink); lines = np.zeros_like(ink)
+    for s in range(1, nS):
+        x, y, w, h, a = sS[s]
+        if w > maxLen * th or max(w, h) < max(L, MINLEN * th): continue   # a strike runs past a letter or two
+        if (rules[y:y + h, x:x + w][lS[y:y + h, x:x + w] == s] > 0).mean() > 0.5: continue
+        # coloured ink is the colour step's; this one is for neutral pens (black, pencil) only
+        if np.median(chroma[y:y + h, x:x + w][lS[y:y + h, x:x + w] == s]) >= CHROMA: continue
+        # a hand strike is straight; a printed arc (a clock face, a bracket) bends
+        ys0, xs0 = np.nonzero(lS[y:y + h, x:x + w] == s)
+        if len(xs0) > 3 and np.ptp(xs0) > 0:
+            r0 = ys0 - np.polyval(np.polyfit(xs0, ys0, 1), xs0)
+            if np.abs(r0).max() > CURVE * th: continue
+        else: r0 = np.zeros(1)
+        # ruler-straight: a printed line (a hand line wavers by a pixel or two)
+        ruled = np.abs(r0).max() <= RULED
+        if DBG: print('seg', x, y, w, h, 'resid %.2f' % np.abs(r0).max())
+        # a piece of a long printed rule (an answer line the writing breaks up): the ink runs on
+        # along the same line well past both ends; a pen stroke stops
+        ys_, xs_ = np.nonzero(lS[y:y + h, x:x + w] == s)
+        if len(xs_) > 1:
+            k_, c_ = np.polyfit(xs_ + x, ys_ + y, 1)
+            thick = h if w > 0 and h < 0.5 * th else max(2, int(round(len(xs_) / max(1, np.ptp(xs_) + 1))))
+            # follow the line out from each end, 1 px of drift a step (a photographed rule bends)
+            run = 0; tot = 0; one = False
+            for x_, dx in ((x, -1), (x + w - 1, 1)):
+                cy = int(round(k_ * x_ + c_)); r_ = n_ = 0
+                for i in range(1, RULE * th + 1):
+                    cx = x_ + dx * i
+                    if cx < 0 or cx >= W: break
+                    n_ += 1
+                    hits = [cy + o for o in (0, -1, 1) if 0 <= cy + o < H and ink[cy + o, cx]]
+                    if hits:
+                        cy = hits[0]; a_ = b_ = cy
+                        while a_ > 0 and ink[a_ - 1, cx]: a_ -= 1
+                        while b_ < H - 1 and ink[b_ + 1, cx]: b_ += 1
+                        if b_ - a_ + 1 <= max(thick + 2, 0.4 * th): r_ += 1   # thin like a rule, not a letter's stem
+                run += r_; tot += n_
+                one |= n_ >= 3 * th and r_ >= ONE * n_   # a frame's edge runs on to one side only
+            if (tot and run >= 0.7 * tot) or one: continue
+        x0, x1 = max(0, x - th), min(W, x + w + th); y0, y1 = max(0, y - int(1.2 * th)), min(H, y + h + int(1.2 * th))
+        I = ink[y0:y1, x0:x1].astype(np.float32); sg = seg[y0:y1, x0:x1]; onl = sg > 0
+        clean = (cv2.dilate(sg, np.ones((BAND, BAND), np.uint8)) == 0).astype(np.float32)
+        cleanH = (cv2.dilate(sg, np.ones((HB, HB), np.uint8)) == 0).astype(np.float32)
+        Is = I * (cv2.dilate(sg, np.ones((SB, SB), np.uint8)) == 0)
+        Id = cv2.dilate(I, np.ones((3, 3), np.uint8)) * cleanH; Ie = I * cleanH
+        cover = np.zeros(I.shape, np.uint8); found = []
+        for T, Tf, nT, R in prep:
+            if T.shape[0] > I.shape[0] or T.shape[1] > I.shape[1]: continue
+            den = cv2.matchTemplate(cleanH, Tf, cv2.TM_CCORR)
+            exact = cv2.matchTemplate(Ie, Tf, cv2.TM_CCORR) / np.maximum(den, 1)
+            hit = np.where((den >= 0.5 * nT) & (exact >= EXACT), cv2.matchTemplate(Id, Tf, cv2.TM_CCORR) / np.maximum(den, 1), 0)
+            extra = cv2.matchTemplate(I * clean, R, cv2.TM_CCORR) / max(1, R.sum())
+            ok = (hit >= HIT) & (extra <= EX)
+            if not ok.any(): continue
+            offn = cv2.matchTemplate(Is, Tf, cv2.TM_CCORR); onpen = cv2.matchTemplate(onl.astype(np.float32), Tf, cv2.TM_CCORR)
+            for yy, xx in zip(*np.nonzero(ok)):
+                found.append((hit[yy, xx] - 3 * extra[yy, xx], nT, xx, yy, T, onpen[yy, xx], exact[yy, xx], offn[yy, xx]))
+        found.sort(key=lambda z: (-round(z[0], 2), -z[1]))
+        sw = []
+        for f in found:
+            sc, nT, xx, yy, T, op, ex, on_ = f; best = f
+            for g2 in found:
+                if abs(g2[2] - xx) > 1 or abs(g2[3] - yy) > 1 or g2[5] >= best[5] - 2: continue
+                if abs(g2[4].shape[0] - T.shape[0]) > 1 or abs(g2[4].shape[1] - T.shape[1]) > 1: continue
+                if g2[6] >= ex - 0.02 and g2[7] >= best[7] + MORE: best = g2
+            sw.append((sc,) + best[1:])
+        thru = np.zeros(I.shape[1], bool); own = lS[y0:y1, x0:x1] == s; feet = []; boxed = np.zeros(I.shape[1], bool); allfeet = []
+        # pictures and filled boxes are dense with ink; a line of text is mostly paper
+        if I.mean() > DENSE: continue
+        # bold print: its strokes are thicker than the body font's, and the bank holds no bold letter
+        rest = (I > 0) & (cv2.dilate(sg, np.ones((5, 5), np.uint8)) == 0)
+        if printMask is not None: rest &= printMask[y0:y1, x0:x1] > 0   # the print's strokes, not the pen's
+        if rest.sum() > 20:
+            dt = cv2.distanceTransform(rest.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+            sk = rest & (dt >= cv2.dilate(dt, np.ones((3, 3), np.uint8)))
+            if DBG: print('bold', x, y, 2 * np.median(dt[sk]), wmed)
+            if 2 * np.median(dt[sk]) > BOLD * wmed: continue
+        for sc, nT, xx, yy, T, *_ in sw:
+            th_, tw_ = T.shape
+            if (cover[yy:yy + th_, xx:xx + tw_] & T).sum() > 0.25 * nT: continue
+            cover[yy:yy + th_, xx:xx + tw_] |= T.astype(np.uint8)
+            boxed[xx + 1:xx + tw_ - 1] = True
+            if printMask is None or (printMask[y0 + yy:y0 + yy + th_, x0 + xx:x0 + xx + tw_][T] > 0).mean() >= 0.5:
+                allfeet.append(yy + np.nonzero(T.any(1))[0][-1])
+            # columns where the line runs through the middle of this glyph's body
+            b0, b1 = yy + int(BAND0 * th_), yy + int(np.ceil(BAND1 * th_))
+            # only letters the mask holds as print bear witness (written letters match the font too)
+            if printMask is not None and (printMask[y0 + yy:y0 + yy + th_, x0 + xx:x0 + xx + tw_][T] > 0).mean() < 0.5: continue
+            if own[b0:b1, xx:xx + tw_].any():
+                thru[xx:xx + tw_] |= own[b0:b1, xx:xx + tw_].any(0)
+                rows = np.nonzero(T.any(1))[0]; feet.append(yy + rows[-1])
+        cover &= ink[y0:y1, x0:x1]
+        # a strike-through crosses print: most of its length lies inside letters' bodies
+        # (pictures, frames and rules match no glyph; an underline runs below them)
+        cols = own.any(0)
+        if (thru & cols).sum() < THRU * cols.sum(): continue
+        # ...and letters of one printed line, standing on one baseline
+        if len(feet) < 3: continue
+        f = np.array(feet); if_ = np.abs(f - np.median(f)) <= max(2, 0.12 * th)
+        if if_.sum() < max(3, ALIGN * len(f)): continue
+        # above the baseline: an underline or a printed rule runs at the letters' feet
+        ly = np.nonzero(own)[0]
+        if DBG: print('line', x, y, w, h, 'ly %.1f' % np.median(ly), 'feet', sorted(f.tolist()), 'th', th)
+        if np.median(ly) > np.median(f[if_]) - LIFT * th: continue
+        # the line's baseline from every print letter around (a crossed "y" or "g" hangs below it):
+        # an underline runs under it, a strike above
+        af = np.array(allfeet); base = np.median(af) if len(af) >= 3 else np.median(f[if_])
+        if DBG: print('  base', base, 'ly', np.median(ly))
+        if np.median(ly) > base - BASE * th: continue
+        # at the baseline itself: a low hand strike, or a printed underline the letters stand on
+        if ruled and np.median(ly) > base - ULINE * th: continue
+        if (own & (cover == 0)).sum() < 0.3 * own.sum(): continue
+        # this line only: its window may hold other lines (a frame's edge) that were not judged here
+        line = cv2.dilate(own.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        p = (ink[y0:y1, x0:x1] > 0) & line & (cover == 0)
+        # the pen shows along most of its length (between letters, past their strokes); crumbs
+        # left inside bold print do not
+        if DBG: print('  show %.2f' % ((p & own).any(0).sum() / cols.sum()), 'at', x, y)
+        if (p & own).any(0).sum() < SHOW * cols.sum(): continue
+        # ...and between or beyond the letters: two "e"s side by side make a level run of crossbars
+        free = ~boxed
+        if printMask is not None:
+            # a gap is open paper above and below the line: no print stroke stands in that column
+            # (a capital the bank lacks, "B", is not boxed but its stems still stand there)
+            band_ = (np.abs(np.arange(I.shape[0])[:, None] - np.median(np.nonzero(own)[0])) <= 0.5 * th)
+            other = (printMask[y0:y1, x0:x1] > 0) & ~line & band_
+            free &= ~other.any(0)
+        if ((p & own).any(0) & free).sum() < GAP * th: continue
+        pen[y0:y1, x0:x1] |= p.astype(np.uint8); prt[y0:y1, x0:x1] |= cover
+        lines[y0:y1, x0:x1] |= line.astype(np.uint8)
+    return (pen, prt, lines) if withLines else (pen, prt)
