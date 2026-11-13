@@ -62,6 +62,11 @@ object ImageProcessingChannel {
                     requireDouble(call, "amount", 1.5),
                     requireDouble(call, "radius", 3.0),
                 )
+            "cropToPage" ->
+                PageCropper.cropToPage(
+                    requirePath(call, "inputPath"),
+                    requirePath(call, "outputPath"),
+                )
             "straighten" ->
                 Straightener.straighten(
                     requirePath(call, "inputPath"),

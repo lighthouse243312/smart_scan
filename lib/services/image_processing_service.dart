@@ -45,6 +45,13 @@ class ImageProcessingService {
         );
       });
 
+  /// Cuts the sheet out of a photographed page (see [ImageProcessingChannel.cropToPage]): the
+  /// desk / hand around it goes, the outline is squared.
+  Future<String> cropToPage(String inputPath) => _run(() async {
+        final outputPath = await TempPaths.next('cropped.png');
+        return ImageProcessingChannel.cropToPage(inputPath: inputPath, outputPath: outputPath);
+      });
+
   /// Squares a photographed page to its printed rules / text rows (see
   /// [ImageProcessingChannel.straighten]) so the handwriting analysis sees level lines.
   Future<String> straighten(String inputPath) => _run(() async {

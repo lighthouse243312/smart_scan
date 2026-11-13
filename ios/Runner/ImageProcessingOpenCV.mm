@@ -25,6 +25,7 @@
 #import "PrintRestore.hpp"
 #import "RuleRedraw.hpp"
 #import "Straighten.hpp"
+#import "PageCrop.hpp"
 
 NSString *const ImageProcessingErrorDomain = @"ImageProcessingOpenCV";
 
@@ -1350,6 +1351,17 @@ quarterTurnsClockwise:(NSInteger)quarterTurnsClockwise
     }
 
     return WriteOrFail(src, outputPath, error);
+}
+
++ (nullable NSString *)cropToPageAtPath:(NSString *)inputPath
+                              outputPath:(NSString *)outputPath
+                                   error:(NSError **)error {
+    cv::Mat src;
+    if (!ReadOrFail(inputPath, &src, error)) return nil;
+    std::string how;
+    cv::Mat dst = pagecrop::CropToPage(src, &how);
+    if (!WriteOrFail(dst, outputPath, error)) return nil;
+    return [NSString stringWithUTF8String:how.c_str()];
 }
 
 + (nullable NSString *)straightenAtPath:(NSString *)inputPath

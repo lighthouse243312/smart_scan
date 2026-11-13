@@ -38,6 +38,14 @@ typedef NS_ENUM(NSInteger, ImageProcessingErrorCode) {
                 error:(NSError **)error
     NS_SWIFT_NAME(rotate(atPath:outputPath:quarterTurnsClockwise:));
 
+/// Crops a photographed page to the sheet's own edges (see PageCrop.hpp): the sheet's outline
+/// squared by a homography; a picture that already is just the page, or whose outline cannot be
+/// trusted, is copied unchanged. Returns how: "crop", or why it was left ("full", "iou", ...).
++ (nullable NSString *)cropToPageAtPath:(NSString *)inputPath
+                              outputPath:(NSString *)outputPath
+                                   error:(NSError **)error
+    NS_SWIFT_NAME(cropToPage(atPath:outputPath:));
+
 /// Straightens a photographed page (see Straighten.hpp): squares it to its printed rules
 /// (rotation + keystone) or, without rules, levels its text rows; a level page is copied
 /// unchanged. Returns how: "level", "rules" or "rotate".

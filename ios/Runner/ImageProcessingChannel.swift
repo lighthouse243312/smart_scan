@@ -37,6 +37,12 @@ enum ImageProcessingChannel {
                 try ImageProcessingOpenCV.sharpen(atPath: inputPath, outputPath: outputPath, amount: amount, radius: radius)
                 return ["outputPath": outputPath]
 
+            case "cropToPage":
+                let inputPath = try requireString(args, "inputPath")
+                let outputPath = try requireString(args, "outputPath")
+                let how = try ImageProcessingOpenCV.cropToPage(atPath: inputPath, outputPath: outputPath)
+                return ["outputPath": outputPath, "method": how]
+
             case "straighten":
                 let inputPath = try requireString(args, "inputPath")
                 let outputPath = try requireString(args, "outputPath")

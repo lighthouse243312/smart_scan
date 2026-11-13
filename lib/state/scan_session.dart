@@ -73,9 +73,11 @@ class ScanSession extends ChangeNotifier {
       final picked = await _imagePickerService.pickImages();
       final imported = <String>[];
       for (final p in picked) {
-        // a photo from the library is rarely square to the page (the scanner path is)
+        // a photo from the library is rarely just the page, nor square to it (the scanner path
+        // is both): cut the sheet out of the desk / hand around it, then level its lines
         final upright = await _imageProcessingService.importImage(p);
-        imported.add(await _imageProcessingService.straighten(upright));
+        final cropped = await _imageProcessingService.cropToPage(upright);
+        imported.add(await _imageProcessingService.straighten(cropped));
       }
       return imported;
     });

@@ -67,6 +67,20 @@ class ImageProcessingChannel {
     return result!['outputPath'] as String;
   }
 
+  /// Crops a photographed page to the sheet's own edges (the sheet's outline squared by a
+  /// homography). A picture that already is just the page, or whose outline cannot be trusted, is
+  /// copied unchanged.
+  static Future<String> cropToPage({
+    required String inputPath,
+    required String outputPath,
+  }) async {
+    final result = await _channel.invokeMapMethod<String, dynamic>('cropToPage', {
+      'inputPath': inputPath,
+      'outputPath': outputPath,
+    });
+    return result!['outputPath'] as String;
+  }
+
   /// Straightens a photographed page: squared to its printed rules (rotation + keystone) or,
   /// without rules, its text rows levelled; an already-level page is copied unchanged.
   static Future<String> straighten({
