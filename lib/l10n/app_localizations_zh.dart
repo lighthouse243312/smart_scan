@@ -216,7 +216,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get formatWordDesc => '可用 Word 或 Google 文档打开的 .docx 文件';
 
   @override
-  String get formatPngDesc => '每页一张原画质图片';
+  String get formatPngDesc => '每页一张原画质图片，一次全部分享。如需单个文件，请选择 PDF';
 
   @override
   String shareFormat(String format) {

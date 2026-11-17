@@ -64,7 +64,7 @@
   "formatPng": "PNG 이미지",
   "formatPdfDesc": "파일 하나, 페이지마다 A4 한 장",
   "formatWordDesc": "Word나 Google 문서에서 여는 .docx 파일",
-  "formatPngDesc": "페이지마다 원본 화질 이미지 한 장",
+  "formatPngDesc": "페이지마다 원본 화질 이미지 한 장, 한 번에 공유합니다. 파일 하나로 받으려면 PDF를 선택하세요",
   "shareFormat": "{format} 공유",
   "saveImages": "이미지 저장",
   "newDocument": "새 문서",

@@ -217,7 +217,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get formatWordDesc => 'WordやGoogleドキュメントで開ける.docxファイル';
 
   @override
-  String get formatPngDesc => 'ページごとに高画質の画像1枚';
+  String get formatPngDesc => 'ページごとに高画質の画像を1枚ずつ、まとめて共有します。1つのファイルにするにはPDFを選択';
 
   @override
   String shareFormat(String format) {

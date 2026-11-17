@@ -25,6 +25,10 @@ typedef NS_ENUM(NSInteger, ImageProcessingErrorCode) {
                  error:(NSError **)error
     NS_SWIFT_NAME(sharpen(atPath:outputPath:amount:radius:));
 
+/// Loads the segmentation model and runs it once on a blank tile, so the first page does not pay
+/// for the model's load and first-prediction setup (about half a second on an iPhone 13).
++ (void)warmUp NS_SWIFT_NAME(warmUp());
+
 + (BOOL)removeShadowAtPath:(NSString *)inputPath
                  outputPath:(NSString *)outputPath
                       error:(NSError **)error

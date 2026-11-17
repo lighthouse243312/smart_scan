@@ -9,6 +9,7 @@
 #pragma once
 
 #import <opencv2/opencv.hpp>
+#import "FastCorr.hpp"
 #import <algorithm>
 #import <cmath>
 #import <vector>
@@ -30,7 +31,7 @@ inline std::vector<float> Shape(const cv::Mat &m) {
 inline float Dot(const std::vector<float> &a, const std::vector<float> &b) { float s = 0; for (size_t i = 0; i < a.size(); i++) s += a[i] * b[i]; return s; }
 
 inline std::vector<float> Match(const cv::Mat &img, const cv::Mat &t) {
-    cv::Mat r; cv::matchTemplate(img, t, r, cv::TM_CCORR);
+    cv::Mat r; fastcorr::CCorr(img, t, r);
     return std::vector<float>(r.begin<float>(), r.end<float>());
 }
 

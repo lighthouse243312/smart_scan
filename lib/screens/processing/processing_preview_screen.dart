@@ -10,7 +10,7 @@ import '../../widgets/page_strip.dart';
 import '../export/export_screen.dart';
 import '../review/handwriting_review_screen.dart';
 
-/// Step 2: sharpen + shadow removal, page by page. From here the user either goes on to the
+/// Step 2: whitening (shadows out, sharpened), page by page. From here the user either goes on to the
 /// handwriting erase or exports straight away.
 class ProcessingPreviewScreen extends StatefulWidget {
   const ProcessingPreviewScreen({super.key});

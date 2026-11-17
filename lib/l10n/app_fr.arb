@@ -64,7 +64,7 @@
   "formatPng": "Images PNG",
   "formatPdfDesc": "Un seul fichier, une page A4 par scan",
   "formatWordDesc": "Un fichier .docx pour Word ou Google Docs",
-  "formatPngDesc": "Une image pleine qualité par page",
+  "formatPngDesc": "Une image pleine qualité par page, partagées ensemble. Pour un seul fichier, choisissez PDF",
   "shareFormat": "Partager en {format}",
   "saveImages": "Enregistrer les images",
   "newDocument": "Nouveau document",

@@ -64,7 +64,7 @@
   "formatPng": "Ảnh PNG",
   "formatPdfDesc": "Một tệp, mỗi trang một khổ A4",
   "formatWordDesc": "Tệp .docx mở được bằng Word, Google Docs",
-  "formatPngDesc": "Mỗi trang một ảnh chất lượng gốc",
+  "formatPngDesc": "Mỗi trang một ảnh chất lượng gốc, chia sẻ cùng lúc. Muốn 1 tệp, hãy chọn PDF",
   "shareFormat": "Chia sẻ {format}",
   "saveImages": "Lưu ảnh",
   "newDocument": "Tài liệu mới",

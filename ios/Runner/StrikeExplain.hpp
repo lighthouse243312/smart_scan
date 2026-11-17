@@ -15,6 +15,7 @@
 #pragma once
 
 #import <opencv2/opencv.hpp>
+#import "FastCorr.hpp"
 #import <algorithm>
 #import <atomic>
 #import <cmath>
@@ -84,7 +85,7 @@ inline double AreaWidth(const cv::Mat &m) {
 }
 
 inline std::vector<float> Match(const cv::Mat &img, const cv::Mat &t, int *cols) {
-    cv::Mat r; cv::matchTemplate(img, t, r, cv::TM_CCORR); *cols = r.cols;
+    cv::Mat r; fastcorr::CCorr(img, t, r); *cols = r.cols;
     return std::vector<float>(r.begin<float>(), r.end<float>());
 }
 

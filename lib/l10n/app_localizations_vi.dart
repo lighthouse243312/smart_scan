@@ -219,7 +219,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get formatWordDesc => 'Tệp .docx mở được bằng Word, Google Docs';
 
   @override
-  String get formatPngDesc => 'Mỗi trang một ảnh chất lượng gốc';
+  String get formatPngDesc =>
+      'Mỗi trang một ảnh chất lượng gốc, chia sẻ cùng lúc. Muốn 1 tệp, hãy chọn PDF';
 
   @override
   String shareFormat(String format) {

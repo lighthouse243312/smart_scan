@@ -15,6 +15,7 @@
 #pragma once
 
 #import <opencv2/opencv.hpp>
+#import "FastCorr.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -1163,9 +1164,93 @@ inline std::vector<cv::Mat> DirectionKernels(int L, int band, int side = 0) {
     return ks;
 }
 
+/// filter2D (correlation, centre anchor, zero border) of `src` with a 0/1 kernel, by prefix sums: a
+/// direction kernel is a few straight runs of ones, and the sum over a run is the difference of two
+/// running sums along its line. Exact (integer counts of a 0/1 image stay exact in float) and
+/// O(pixels x runs) — filter2D took these kernels (up to ~50 px wide) through a DFT: the slowest
+/// part of the detection on a phone. Runs are taken along whichever of the four directions needs
+/// the fewest; a kernel with other weights goes to filter2D.
 inline cv::Mat Filter(const cv::Mat &src, const cv::Mat &kernel) {
-    cv::Mat out;
-    cv::filter2D(src, out, CV_32F, kernel, cv::Point(-1, -1), 0, cv::BORDER_CONSTANT);
+    CV_Assert(kernel.type() == CV_32F && kernel.rows % 2 == 1 && kernel.cols % 2 == 1);
+    const int cy = kernel.rows / 2, cx = kernel.cols / 2;
+    std::vector<cv::Point> taps;   // (dx, dy)
+    bool binary = true;
+    for (int y = 0; y < kernel.rows; y++)
+        for (int x = 0; x < kernel.cols; x++) {
+            const float v = kernel.at<float>(y, x);
+            if (v == 1.f) taps.emplace_back(x - cx, y - cy);
+            else if (v != 0.f) binary = false;
+        }
+    if (!binary || taps.empty()) {
+        cv::Mat out;
+        cv::filter2D(src, out, CV_32F, kernel, cv::Point(-1, -1), 0, cv::BORDER_CONSTANT);
+        return out;
+    }
+    // step of each direction (dx, dy); a tap = offset u (with t = 0) + t * step
+    static const cv::Point kStep[4] = {{1, 0}, {0, 1}, {1, 1}, {-1, 1}};
+    struct Run { cv::Point u; int t0, t1; };
+    auto runsAlong = [&](int dir) {
+        const cv::Point v = kStep[dir];
+        std::map<std::pair<int, int>, std::vector<int>> lines;   // line offset -> positions t
+        for (const cv::Point &p : taps) {
+            const int t = dir == 0 ? p.x : p.y;
+            lines[{p.x - t * v.x, p.y - t * v.y}].push_back(t);
+        }
+        std::vector<Run> runs;
+        for (auto &kv : lines) {
+            std::vector<int> &ts = kv.second;
+            std::sort(ts.begin(), ts.end());
+            for (size_t a = 0; a < ts.size();) {
+                size_t b = a;
+                while (b + 1 < ts.size() && ts[b + 1] == ts[b] + 1) b++;
+                runs.push_back({cv::Point(kv.first.first, kv.first.second), ts[a], ts[b]});
+                a = b + 1;
+            }
+        }
+        return runs;
+    };
+    int dir = 0;
+    std::vector<Run> runs = runsAlong(0);
+    for (int d = 1; d < 4; d++) {
+        std::vector<Run> r = runsAlong(d);
+        if (r.size() < runs.size()) { runs.swap(r); dir = d; }
+    }
+    const cv::Point v = kStep[dir];
+    // zero-padded copy, its running sums along the direction
+    const int pad = std::max(kernel.rows, kernel.cols) + 2;
+    cv::Mat f = src;
+    if (src.type() != CV_32F) src.convertTo(f, CV_32F);
+    cv::Mat P;
+    cv::copyMakeBorder(f, P, pad, pad, pad, pad, cv::BORDER_CONSTANT, cv::Scalar(0));
+    const int H = P.rows, W = P.cols;
+    if (dir == 0) {
+        for (int y = 0; y < H; y++) { float *r = P.ptr<float>(y); for (int x = 1; x < W; x++) r[x] += r[x - 1]; }
+    } else {
+        for (int y = 1; y < H; y++) {
+            float *r = P.ptr<float>(y);
+            const float *q = P.ptr<float>(y - 1);
+            if (dir == 1) for (int x = 0; x < W; x++) r[x] += q[x];
+            else if (dir == 2) for (int x = 1; x < W; x++) r[x] += q[x - 1];
+            else for (int x = 0; x + 1 < W; x++) r[x] += q[x + 1];
+        }
+    }
+    // every run's sum added in one pass over the output, rows in parallel (the same additions in the
+    // same order per pixel as run-by-run whole-image arithmetic, without its temporaries)
+    std::vector<std::pair<cv::Point, cv::Point>> ends;   // (last, before) of each run
+    for (const Run &r : runs) ends.push_back({r.u + r.t1 * v, r.u + (r.t0 - 1) * v});
+    cv::Mat out(src.size(), CV_32F);
+    const int cols = src.cols;
+    cv::parallel_for_(cv::Range(0, src.rows), [&](const cv::Range &range) {
+        for (int y = range.start; y < range.end; y++) {
+            float *o = out.ptr<float>(y);
+            std::fill(o, o + cols, 0.f);
+            for (const auto &e : ends) {
+                const float *a = P.ptr<float>(pad + y + e.first.y) + pad + e.first.x;
+                const float *b = P.ptr<float>(pad + y + e.second.y) + pad + e.second.x;
+                for (int x = 0; x < cols; x++) o[x] += a[x] - b[x];
+            }
+        }
+    });
     return out;
 }
 
@@ -1311,21 +1396,30 @@ inline void RefineRoi(const OpticalDensity &d, const cv::Mat &coarse, const cv::
     printStrong.convertTo(printF, CV_32F, 1.0 / 255.0);
     cv::Mat printThrough = cv::Mat::zeros(ratio.size(), CV_8U), penThrough = cv::Mat::zeros(ratio.size(), CV_8U);
     cv::Mat penVotes = cv::Mat::zeros(ratio.size(), CV_8U);
+    // the four directions of a length are independent: judged in parallel, merged after (OR and
+    // vote counts do not depend on the order)
     bool first = true;
     for (int m : kDirLengths) {
         int L = (m * k) | 1;
-        for (const cv::Mat &kernel : DirectionKernels(L, kDirBand)) {
-            float full = (float)cv::sum(kernel)[0];
-            cv::Mat n = Filter(inkF, kernel), nn;
-            cv::max(n, 1.0, nn);
-            cv::Mat pen = Filter(penF, kernel) / nn, pr = Filter(printF, kernel) / nn;
-            cv::Mat runs = n >= 0.6f * full / kDirBand;
-            printThrough |= (pr >= 0.6f) & runs;
-            penThrough |= (pen >= 0.6f) & runs;
-            if (first) {
-                cv::Mat vote = pen >= 0.5f;
-                cv::add(penVotes, vote / 255, penVotes);
+        const std::vector<cv::Mat> kernels = DirectionKernels(L, kDirBand);
+        std::vector<cv::Mat> prT(kernels.size()), penT(kernels.size()), votes(kernels.size());
+        cv::parallel_for_(cv::Range(0, (int)kernels.size()), [&](const cv::Range &range) {
+            for (int i = range.start; i < range.end; i++) {
+                const cv::Mat &kernel = kernels[i];
+                float full = (float)cv::sum(kernel)[0];
+                cv::Mat n = Filter(inkF, kernel), nn;
+                cv::max(n, 1.0, nn);
+                cv::Mat pen = Filter(penF, kernel) / nn, pr = Filter(printF, kernel) / nn;
+                cv::Mat runs = n >= 0.6f * full / kDirBand;
+                prT[i] = (pr >= 0.6f) & runs;
+                penT[i] = (pen >= 0.6f) & runs;
+                if (first) votes[i] = pen >= 0.5f;
             }
+        });
+        for (size_t i = 0; i < kernels.size(); i++) {
+            printThrough |= prT[i];
+            penThrough |= penT[i];
+            if (first) cv::add(penVotes, votes[i] / 255, penVotes);
         }
         first = false;
     }
@@ -2365,7 +2459,7 @@ inline void RetypesetPrint(cv::Mat &dst, const cv::Mat &analysis, const cv::Mat 
                         const int ya = std::max(0, y0), yb = std::min(bot - top, y0 + gh + 2);
                         if (yb - ya < gh) continue;
                         cv::Mat res;
-                        cv::matchTemplate(M(cv::Rect(0, ya, width, yb - ya)), g.G, res, cv::TM_CCORR);
+                        fastcorr::CCorr(M(cv::Rect(0, ya, width, yb - ya)), g.G, res);
                         for (int ki = firstKey[gi]; ki < (int)table.size() && table[ki].gi == gi; ki++) {
                             Key &key = table[ki];
                             const int row = y0 + (key.jit + 1) - ya;
@@ -2922,7 +3016,7 @@ inline void RestorePrintByRecognition(cv::Mat &dst, const cv::Mat &analysis, con
                             const int gy = (int)L.base + g.dy + jit - strip.y;
                             if (gy < 0 || gy + G.rows > strip.height || G.cols > SW) continue;
                             cv::Mat res;
-                            cv::matchTemplate(M(cv::Rect(0, gy, SW, G.rows)), G, res, cv::TM_CCORR);
+                            fastcorr::CCorr(M(cv::Rect(0, gy, SW, G.rows)), G, res);
                             const float *rp = res.ptr<float>(0);
                             for (int x = 0; x + G.cols <= SW; x++) {
                                 if (reach[x] == -FLT_MAX) continue;

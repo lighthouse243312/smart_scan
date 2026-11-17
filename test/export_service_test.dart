@@ -23,12 +23,18 @@ void main() {
       final pages = [await _png(dir, 'a', 300, 420), await _png(dir, 'b', 420, 300)];
       final svc = ExportService();
       for (final f in ExportFormat.values) {
+        // PDF and Word: one file holding every page; PNG: one image per page
         final files = await svc.build(pages, f, baseName: 'test', outDir: dir);
-        expect(files, isNotEmpty);
+        expect(files, hasLength(f == ExportFormat.png ? pages.length : 1));
         for (final file in files) {
           expect(file.lengthSync(), greaterThan(100));
         }
       }
+      final pngs = await svc.build(pages, ExportFormat.png, baseName: 'test', outDir: dir);
+      expect(pngs.map((e) => e.path.split('/').last), ['test_1.png', 'test_2.png']);
+      expect(pngs.first.readAsBytesSync(), File(pages.first).readAsBytesSync());
+      final one = (await svc.build([pages.first], ExportFormat.png, baseName: 'one', outDir: dir)).single;
+      expect(one.path, endsWith('one.png'));
     });
   });
 }

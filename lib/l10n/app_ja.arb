@@ -64,7 +64,7 @@
   "formatPng": "PNG画像",
   "formatPdfDesc": "1つのファイル、1ページごとにA4",
   "formatWordDesc": "WordやGoogleドキュメントで開ける.docxファイル",
-  "formatPngDesc": "ページごとに高画質の画像1枚",
+  "formatPngDesc": "ページごとに高画質の画像を1枚ずつ、まとめて共有します。1つのファイルにするにはPDFを選択",
   "shareFormat": "{format}を共有",
   "saveImages": "画像を保存",
   "newDocument": "新しい書類",

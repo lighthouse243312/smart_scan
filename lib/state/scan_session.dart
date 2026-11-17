@@ -107,29 +107,25 @@ class ScanSession extends ChangeNotifier {
     return true;
   }
 
-  /// Runs sharpen then shadow-removal (chained) on the current page.
+  /// Whitens the current page (shadows and colour cast out, then sharpened at the stroke scale —
+  /// one native step: sharpening first would sharpen the shadow and its noise too).
   Future<void> processCurrentPage() async {
     final page = currentPage;
     if (page == null) return;
-    final result = await _guarded(() async {
-      final sharpened = await _imageProcessingService.sharpen(page.originalPath);
-      final shadowRemoved = await _imageProcessingService.removeShadow(sharpened);
-      return (sharpened: sharpened, shadowRemoved: shadowRemoved);
-    });
-    if (result == null) return;
+    final whitened = await _guarded(() => _imageProcessingService.removeShadow(page.originalPath));
+    if (whitened == null) return;
     // A fresh ScanPage, not copyWith: any mask/erase result was computed from the previous
     // processed image and no longer lines up with this one.
     _pages[currentPageIndex] = ScanPage(
       originalPath: page.originalPath,
       storedPageId: page.storedPageId,
-      sharpenedPath: result.sharpened,
-      shadowRemovedPath: result.shadowRemoved,
+      shadowRemovedPath: whitened,
     );
     notifyListeners();
   }
 
   /// Rotates the page 90° (clockwise if [clockwise], else counter-clockwise) and re-runs
-  /// sharpen+shadow-removal from the newly-rotated original. Document scanners crop the page
+  /// the whitening from the newly-rotated original. Document scanners crop the page
   /// rectangle correctly but don't know which edge is "up" for reading, so this is the manual
   /// fix for a scan that came out sideways/upside-down.
   Future<void> rotateCurrentPage({bool clockwise = true}) async {
@@ -146,7 +142,7 @@ class ScanSession extends ChangeNotifier {
 
   /// Builds the handwriting mask of every page that has none yet (or one detected with other
   /// settings) with [method] at [sensitivity], page after page; pages that still need it are
-  /// sharpened / de-shadowed first. A re-detected page loses its brush edits and erase result.
+  /// whitened first. A re-detected page loses its brush edits and erase result.
   /// Detection reads the page as it came out of the scanner: sharpening adds bright halos and
   /// shadow removal shifts the ink colour, both of which the colour analysis relies on not
   /// happening. Pixel geometry is the same, so the mask still lines up with the processed page it
@@ -285,21 +281,19 @@ class ScanSession extends ChangeNotifier {
     reset();
   }
 
-  /// Sharpens + removes shadows on every page that has not been processed yet, so an export
-  /// never ships a raw capture next to cleaned pages.
+  /// Whitens every page that has not been processed yet, so an export never ships a raw capture
+  /// next to cleaned pages.
   Future<void> processRemainingPages() async {
     final pending = [for (var i = 0; i < _pages.length; i++) if (_pages[i].shadowRemovedPath == null) i];
     if (pending.isEmpty) return;
     await _guarded(() async {
       for (final i in pending) {
         final page = _pages[i];
-        final sharpened = await _imageProcessingService.sharpen(page.originalPath);
-        final shadowRemoved = await _imageProcessingService.removeShadow(sharpened);
+        final whitened = await _imageProcessingService.removeShadow(page.originalPath);
         _pages[i] = ScanPage(
           originalPath: page.originalPath,
           storedPageId: page.storedPageId,
-          sharpenedPath: sharpened,
-          shadowRemovedPath: shadowRemoved,
+          shadowRemovedPath: whitened,
         );
         notifyListeners();
       }

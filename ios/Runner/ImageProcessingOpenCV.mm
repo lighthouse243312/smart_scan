@@ -9,6 +9,7 @@
 #import <algorithm>
 #import <cmath>
 #import <map>
+#import <mutex>
 #import <set>
 #import <vector>
 
@@ -26,6 +27,7 @@
 #import "RuleRedraw.hpp"
 #import "Straighten.hpp"
 #import "PageCrop.hpp"
+#import "Whiten.hpp"
 
 NSString *const ImageProcessingErrorDomain = @"ImageProcessingOpenCV";
 
@@ -35,8 +37,68 @@ static NSError *MakeError(ImageProcessingErrorCode code, NSString *message) {
                             userInfo:@{NSLocalizedDescriptionKey : message}];
 }
 
+// MARK: - Work files in memory
+//
+// The erase hands its steps' intermediate images to each other as files in a fresh work directory
+// (each step reads its inputs from paths, as the Dart side calls it). Those files are kept in
+// memory instead of being encoded to PNG and decoded again: on a phone that was a few hundred ms a
+// page. PNG is lossless, so a step reads exactly what the file would have held — read back as the
+// file's decoder would have (colour: 3 channels; unchanged: as written). Only 8-bit images under a
+// work directory are kept; anything else still goes to disk. Dropped with the work directory.
+static std::mutex gWorkMu;
+static std::set<std::string> gWorkDirs;
+static std::map<std::string, cv::Mat> gWorkFiles;
+
+static bool IsWorkFile(const std::string &path) {
+    const size_t slash = path.find_last_of('/');
+    return slash != std::string::npos && gWorkDirs.count(path.substr(0, slash));
+}
+
+/// Stores `mat` for `path` if it is a work file; false if it must go to disk.
+static bool PutWorkFile(NSString *path, const cv::Mat &mat) {
+    if (mat.depth() != CV_8U || (mat.channels() != 1 && mat.channels() != 3 && mat.channels() != 4)) return false;
+    std::lock_guard<std::mutex> lock(gWorkMu);
+    const std::string p = path.UTF8String;
+    if (!IsWorkFile(p)) return false;
+    gWorkFiles[p] = mat.clone();
+    return true;
+}
+
+/// The work file at `path` as cv::imread(path, flags) would decode it; empty if not held.
+static cv::Mat GetWorkFile(NSString *path, int flags) {
+    cv::Mat m;
+    {
+        std::lock_guard<std::mutex> lock(gWorkMu);
+        auto it = gWorkFiles.find(path.UTF8String);
+        if (it == gWorkFiles.end()) return cv::Mat();
+        m = it->second;
+    }
+    if (flags == cv::IMREAD_UNCHANGED) return m.clone();
+    cv::Mat out;
+    if (m.channels() == 1) cv::cvtColor(m, out, cv::COLOR_GRAY2BGR);
+    else if (m.channels() == 4) cv::cvtColor(m, out, cv::COLOR_BGRA2BGR);
+    else out = m.clone();
+    return out;
+}
+
+static cv::Mat ReadImage(NSString *path, int flags) {
+    cv::Mat m = GetWorkFile(path, flags);
+    return m.empty() ? cv::imread([path UTF8String], flags) : m;
+}
+
+static void DropWorkDir(NSString *work) {
+    {
+        std::lock_guard<std::mutex> lock(gWorkMu);
+        const std::string dir = work.UTF8String;
+        gWorkDirs.erase(dir);
+        for (auto it = gWorkFiles.begin(); it != gWorkFiles.end();)
+            it = it->first.compare(0, dir.size() + 1, dir + "/") == 0 ? gWorkFiles.erase(it) : std::next(it);
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:work error:nil];
+}
+
 static bool ReadOrFail(NSString *path, cv::Mat *outMat, NSError **error) {
-    *outMat = cv::imread([path UTF8String], cv::IMREAD_COLOR);
+    *outMat = ReadImage(path, cv::IMREAD_COLOR);
     if (outMat->empty()) {
         *error = MakeError(ImageProcessingErrorFileNotFound,
                             [NSString stringWithFormat:@"Không đọc được ảnh tại: %@", path]);
@@ -46,6 +108,7 @@ static bool ReadOrFail(NSString *path, cv::Mat *outMat, NSError **error) {
 }
 
 static bool WriteOrFail(const cv::Mat &mat, NSString *path, NSError **error) {
+    if (PutWorkFile(path, mat)) return true;
     if (!cv::imwrite([path UTF8String], mat)) {
         *error = MakeError(ImageProcessingErrorProcessingFailed,
                             [NSString stringWithFormat:@"Không ghi được ảnh tại: %@", path]);
@@ -199,7 +262,7 @@ static bool WriteMaskFile(const cv::Mat &handwriting, const cv::Mat &print, cons
 /// `outStrike` (optional): the strike-through layer (alpha == kStrikeAlpha), part of the handwriting.
 static bool ReadMaskFileOrFail(NSString *path, cv::Mat *outHandwriting, cv::Mat *outPrint, cv::Mat *outOverlap, NSError **error,
                                cv::Mat *outStrike = nullptr) {
-    cv::Mat raw = cv::imread([path UTF8String], cv::IMREAD_UNCHANGED);
+    cv::Mat raw = ReadImage(path, cv::IMREAD_UNCHANGED);
     if (raw.empty() || raw.channels() != 4) {
         *error = MakeError(ImageProcessingErrorFileNotFound,
                             [NSString stringWithFormat:@"Không đọc được mask tại: %@", path]);
@@ -246,6 +309,8 @@ static double WorkingScale(const cv::Size &size) {
 static NSString *NewWorkDir(void) {
     NSString *work = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
     [[NSFileManager defaultManager] createDirectoryAtPath:work withIntermediateDirectories:YES attributes:nil error:nil];
+    std::lock_guard<std::mutex> lock(gWorkMu);
+    gWorkDirs.insert(work.UTF8String);
     return work;
 }
 
@@ -259,7 +324,7 @@ static bool WriteScaled(const cv::Mat &src, const cv::Size &size, NSString *path
 /// when shrinking: a working pixel is handwriting if any of it was (alpha > 0 — no pen is lost),
 /// print / print under the pen if most of it was (> 127).
 static bool ResizeMaskFile(NSString *maskPath, NSString *outPath, const cv::Size &size, NSError **error) {
-    cv::Mat raw = cv::imread([maskPath UTF8String], cv::IMREAD_UNCHANGED);
+    cv::Mat raw = ReadImage(maskPath, cv::IMREAD_UNCHANGED);
     if (raw.empty() || raw.channels() != 4) {
         *error = MakeError(ImageProcessingErrorFileNotFound,
                             [NSString stringWithFormat:@"Không đọc được mask tại: %@", maskPath]);
@@ -283,7 +348,7 @@ static NSNumber *DetectAtWorkingSize(const cv::Mat &src, double scale, NSString 
         coverage = detect(page, smallMask, error);
         if (coverage != nil && !ResizeMaskFile(smallMask, maskPath, src.size(), error)) coverage = nil;
     }
-    [[NSFileManager defaultManager] removeItemAtPath:work error:nil];
+    DropWorkDir(work);
     return coverage;
 }
 
@@ -1375,41 +1440,18 @@ quarterTurnsClockwise:(NSInteger)quarterTurnsClockwise
     return [NSString stringWithUTF8String:how.c_str()];
 }
 
++ (void)warmUp {
+    cv::Mat blank(kSegTile, kSegTile, CV_8UC3, cv::Scalar(255, 255, 255)), p, h;
+    SegmentPage(blank, &p, &h, nil);
+}
+
 + (BOOL)removeShadowAtPath:(NSString *)inputPath
                  outputPath:(NSString *)outputPath
                       error:(NSError **)error {
     cv::Mat src;
     if (!ReadOrFail(inputPath, &src, error)) return NO;
-
-    cv::Mat lab;
-    cv::cvtColor(src, lab, cv::COLOR_BGR2Lab);
-    std::vector<cv::Mat> channels;
-    cv::split(lab, channels);
-    cv::Mat &l = channels[0];
-
-    double sigma = std::min(60.0, std::max(15.0, std::max(src.cols, src.rows) * 0.05));
-    cv::Mat background;
-    cv::GaussianBlur(l, background, cv::Size(0, 0), sigma);
-
-    cv::Mat lFloat, bgFloat, normFloat, lNormalized, lFinal;
-    l.convertTo(lFloat, CV_32F);
-    background.convertTo(bgFloat, CV_32F);
-    bgFloat += 1.0; // avoid divide-by-zero on pure black
-
-    // normalized = l * 255 / background: removes the page's overall shading (shadow),
-    // ink stays dark relative to its local neighborhood.
-    cv::divide(lFloat, bgFloat, normFloat, 255.0);
-    normFloat.convertTo(lNormalized, CV_8U);
-
-    cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
-    clahe->apply(lNormalized, lFinal);
-
-    std::vector<cv::Mat> mergedChannels = {lFinal, channels[1], channels[2]};
-    cv::Mat merged, bgr;
-    cv::merge(mergedChannels, merged);
-    cv::cvtColor(merged, bgr, cv::COLOR_Lab2BGR);
-
-    return WriteOrFail(bgr, outputPath, error);
+    // shadows, uneven light and colour cast out, then sharpened at the stroke scale (Whiten.hpp)
+    return WriteOrFail(whiten::Whiten(src), outputPath, error);
 }
 
 + (nullable NSNumber *)inkColorMaskAtPath:(NSString *)inputPath
@@ -1805,7 +1847,7 @@ static bool FinishErase(NSString *outputPath, NSString *analysisPath, NSString *
                 if (!CompositeErased(full, smallIn, smallOut, outputPath, error)) break;
                 result = passes;
             } while (false);
-            [[NSFileManager defaultManager] removeItemAtPath:work error:nil];
+            DropWorkDir(work);
             return result;
         }
     }
@@ -1848,7 +1890,7 @@ static bool FinishErase(NSString *outputPath, NSString *analysisPath, NSString *
         lap("finish(rules,speck,grid)");
         result = @(passes);
     } while (false);
-    [[NSFileManager defaultManager] removeItemAtPath:work error:nil];
+    DropWorkDir(work);
     return result;
 }
 

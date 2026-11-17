@@ -221,7 +221,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get formatWordDesc => 'A .docx file for Word or Google Docs';
 
   @override
-  String get formatPngDesc => 'One full-quality image per page';
+  String get formatPngDesc =>
+      'One full-quality image per page, shared together. For a single file, choose PDF';
 
   @override
   String shareFormat(String format) {

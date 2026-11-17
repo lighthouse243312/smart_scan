@@ -21,10 +21,14 @@ class ExportService {
     return switch (format) {
       ExportFormat.pdf => [await _pdf(imagePaths, File('${dir.path}/$baseName.pdf'))],
       ExportFormat.word => [await _docx(imagePaths, File('${dir.path}/$baseName.docx'))],
-      ExportFormat.png => [
-          for (var i = 0; i < imagePaths.length; i++)
-            await _png(imagePaths[i], File('${dir.path}/${baseName}_${i + 1}.png')),
-        ],
+      // one image per page, all handed to the share sheet together (a chat app receives them as
+      // one album, viewable at once); one file holding every page is the PDF
+      ExportFormat.png => imagePaths.length == 1
+          ? [await _png(imagePaths.single, File('${dir.path}/$baseName.png'))]
+          : [
+              for (var i = 0; i < imagePaths.length; i++)
+                await _png(imagePaths[i], File('${dir.path}/${baseName}_${i + 1}.png')),
+            ],
     };
   }
 

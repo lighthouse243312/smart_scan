@@ -493,7 +493,7 @@ abstract class AppLocalizations {
   /// No description provided for @formatPngDesc.
   ///
   /// In en, this message translates to:
-  /// **'One full-quality image per page'**
+  /// **'One full-quality image per page, shared together. For a single file, choose PDF'**
   String get formatPngDesc;
 
   /// No description provided for @shareFormat.

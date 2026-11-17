@@ -227,7 +227,7 @@ class _HandwritingReviewScreenState extends State<HandwritingReviewScreen> {
     );
   }
 
-  /// The other pages are sharpened / de-shadowed first, so the export never mixes raw captures in.
+  /// The other pages are whitened first, so the export never mixes raw captures in.
   Future<void> _toExport(BuildContext context, ScanSession session) async {
     await session.processRemainingPages();
     if (!context.mounted || session.lastError != null) return;

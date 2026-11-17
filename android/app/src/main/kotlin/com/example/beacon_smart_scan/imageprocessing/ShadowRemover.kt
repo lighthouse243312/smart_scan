@@ -1,75 +1,141 @@
 package com.example.beacon_smart_scan.imageprocessing
 
-import java.util.ArrayList
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * Illumination normalization: estimate the page's shading via a heavily blurred copy of the
- * lightness channel, divide it out, then recover local contrast with CLAHE. Working in Lab
- * (rather than per BGR channel) keeps color from shifting — only lightness is touched.
+ * Whitens a photographed page — shadows, uneven light and colour cast removed, print and pen kept
+ * at full depth — then sharpens it at the stroke scale. Port of ios/Runner/Whiten.hpp (see there
+ * for why: the paper's colour per channel from a closing at about a letter's height, divided out;
+ * a picture printed on the page — a dark region not flat inside — keeps the page's paper colour as
+ * reference; the shading left on the paper, measured on the page, mapped to white; unsharp mask
+ * last).
  */
 object ShadowRemover {
+    private const val WORK = 1000          // analysis size (long side) for the paper estimate
+    private const val PICTURE_GRAD = 14.0  // mean gradient inside a dark region above which it is a picture
+
+    /** Median height of dark blobs (letters) of [gray] at the working scale [s]. */
+    private fun textHeight(gray: Mat, s: Double): Double {
+        val g = Mat(); val bw = Mat(); val labels = Mat(); val stats = Mat(); val cent = Mat()
+        try {
+            Imgproc.resize(gray, g, Size(), s, s, Imgproc.INTER_AREA)
+            val block = (max(g.cols(), g.rows()) / 30) or 1
+            Imgproc.adaptiveThreshold(g, bw, 255.0, Imgproc.ADAPTIVE_THRESH_MEAN_C, Imgproc.THRESH_BINARY_INV, block, 15.0)
+            val n = Imgproc.connectedComponentsWithStats(bw, labels, stats, cent, 8, CvType.CV_32S)
+            val st = IntArray(n * 5); stats.get(0, 0, st)
+            val hs = ArrayList<Int>()
+            for (i in 1 until n) {
+                val w = st[i * 5 + Imgproc.CC_STAT_WIDTH]; val h = st[i * 5 + Imgproc.CC_STAT_HEIGHT]
+                if (h >= 4 && h < g.rows() / 10 && w < g.cols() / 10 && st[i * 5 + Imgproc.CC_STAT_AREA] > 6) hs.add(h)
+            }
+            if (hs.size < 20) return g.rows() / 60.0   // hardly any text: about a line of a page
+            hs.sort()
+            return hs[hs.size / 2].toDouble()
+        } finally {
+            listOf(g, bw, labels, stats, cent).forEach { it.release() }
+        }
+    }
+
+    private fun percentile95(m: Mat): Double {
+        val b = ByteArray(m.total().toInt()); m.get(0, 0, b)
+        val hist = IntArray(256); for (x in b) hist[x.toInt() and 0xff]++
+        var acc = 0; val q = (b.size * 0.95).toInt()
+        for (i in 0 until 256) { acc += hist[i]; if (acc > q) return i.toDouble() }
+        return 255.0
+    }
+
+    /** Pictures on the page (dark, not flat inside) keep the page's paper colour as reference. */
+    private fun protectPictures(paper: Mat, kk: Int, own: (Mat) -> Mat) {
+        val pg = own(Mat()); Imgproc.cvtColor(paper, pg, Imgproc.COLOR_BGR2GRAY)
+        val pageLevel = percentile95(pg)
+        val gx = own(Mat()); val gy = own(Mat()); val mag = own(Mat())
+        Imgproc.Sobel(pg, gx, CvType.CV_32F, 1, 0); Imgproc.Sobel(pg, gy, CvType.CV_32F, 0, 1)
+        Core.magnitude(gx, gy, mag)
+        val dark = own(Mat()); Core.compare(pg, Scalar(0.85 * pageLevel), dark, Core.CMP_LT)
+        val labels = own(Mat()); val stats = own(Mat()); val cent = own(Mat())
+        val n = Imgproc.connectedComponentsWithStats(dark, labels, stats, cent, 8, CvType.CV_32S)
+        val pictures = own(Mat.zeros(pg.size(), CvType.CV_8U))
+        val band = own(Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(2.0 * kk + 1, 2.0 * kk + 1)))
+        for (i in 1 until n) {
+            if (stats.get(i, Imgproc.CC_STAT_AREA)[0] < 0.005 * pg.total()) continue
+            val region = Mat(); Core.compare(labels, Scalar(i.toDouble()), region, Core.CMP_EQ)
+            val inner = Mat(); Imgproc.erode(region, inner, band)   // its inside, away from its own edge
+            if (Core.countNonZero(inner) >= 50 && Core.mean(mag, inner).`val`[0] > PICTURE_GRAD) Core.bitwise_or(pictures, region, pictures)
+            region.release(); inner.release()
+        }
+        if (Core.countNonZero(pictures) == 0) return
+        Imgproc.dilate(pictures, pictures, band)
+        val ch = ArrayList<Mat>(); Core.split(paper, ch)
+        val colour = Scalar(percentile95(ch[0]), percentile95(ch[1]), percentile95(ch[2]))
+        ch.forEach { it.release() }
+        paper.setTo(colour, pictures)
+    }
+
+    fun whiten(src: Mat): Mat {
+        val t = ArrayList<Mat>()
+        fun <T : Mat> own(m: T): T { t.add(m); return m }
+        try {
+            val gray = own(Mat()); Imgproc.cvtColor(src, gray, Imgproc.COLOR_BGR2GRAY)
+            val s = min(1.0, WORK.toDouble() / max(src.cols(), src.rows()))
+            val th = textHeight(gray, s)
+            // the paper's colour, per channel
+            val small = own(Mat()); Imgproc.resize(src, small, Size(), s, s, Imgproc.INTER_AREA)
+            val kk = max(3, th.roundToInt()) or 1
+            val paper = own(Mat())
+            val kernel = own(Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(kk.toDouble(), kk.toDouble())))
+            Imgproc.morphologyEx(small, paper, Imgproc.MORPH_CLOSE, kernel)
+            Imgproc.medianBlur(paper, paper, kk)
+            protectPictures(paper, kk, ::own)
+            Imgproc.GaussianBlur(paper, paper, Size(0.0, 0.0), max(1.0, 0.25 * th))
+            Imgproc.resize(paper, paper, src.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+            val f = own(Mat()); val p = own(Mat()); val d = own(Mat())
+            src.convertTo(f, CvType.CV_32FC3)
+            paper.convertTo(p, CvType.CV_32FC3)
+            Core.add(p, Scalar(1.0, 1.0, 1.0), p)
+            Core.divide(f, p, d, 1.0)
+            Core.min(d, Scalar(1.0, 1.0, 1.0), d)
+            Core.subtract(Mat(d.size(), d.type(), Scalar(1.0, 1.0, 1.0)).also { own(it) }, d, d)   // darkness
+            // the shading left on the paper: median + 4 robust deviations of the darkness
+            val dg = own(Mat()); Imgproc.cvtColor(d, dg, Imgproc.COLOR_BGR2GRAY)
+            val all = FloatArray(dg.total().toInt()); dg.get(0, 0, all)
+            val step = max(1, max(dg.cols(), dg.rows()) / 500)
+            val v = ArrayList<Float>()
+            for (y in 0 until dg.rows() step step) for (x in 0 until dg.cols() step step) v.add(all[y * dg.cols() + x])
+            v.sort()
+            val med = v[v.size / 2]
+            val dev = v.map { abs(it - med) }.sorted()
+            val mad = dev[dev.size / 2]
+            val floor = min(0.2f, med + 4f * 1.4826f * mad).toDouble()
+            Core.subtract(d, Scalar(floor, floor, floor), d)
+            Core.multiply(d, Scalar(1.0 / (1.0 - floor), 1.0 / (1.0 - floor), 1.0 / (1.0 - floor)), d)
+            Core.max(d, Scalar(0.0, 0.0, 0.0), d)
+            Core.subtract(Mat(d.size(), d.type(), Scalar(1.0, 1.0, 1.0)).also { own(it) }, d, d)
+            val out = Mat(); d.convertTo(out, CvType.CV_8UC3, 255.0)
+            // sharpen at the stroke width (about a sixth of the text height, at full size)
+            val stroke = th / s / 6.0
+            val blurred = own(Mat()); Imgproc.GaussianBlur(out, blurred, Size(0.0, 0.0), max(0.8, stroke))
+            Core.addWeighted(out, 1.5, blurred, -0.5, 0.0, out)
+            return out
+        } finally {
+            t.forEach { it.release() }
+        }
+    }
+
     fun removeShadow(inputPath: String, outputPath: String): Map<String, Any> {
         val src = ImageIO.readOrThrow(inputPath)
-        val lab = Mat()
-        val channels = ArrayList<Mat>()
         try {
-            Imgproc.cvtColor(src, lab, Imgproc.COLOR_BGR2Lab)
-            Core.split(lab, channels)
-            val l = channels[0]
-
-            val sigma = (max(src.width(), src.height()) * 0.05).coerceIn(15.0, 60.0)
-            val background = Mat()
-            val lFloat = Mat()
-            val bgFloat = Mat()
-            val normFloat = Mat()
-            val lNormalized = Mat()
-            val lFinal = Mat()
-            try {
-                Imgproc.GaussianBlur(l, background, Size(0.0, 0.0), sigma)
-
-                l.convertTo(lFloat, CvType.CV_32F)
-                background.convertTo(bgFloat, CvType.CV_32F)
-                Core.add(bgFloat, Scalar(1.0), bgFloat) // avoid divide-by-zero on pure black
-
-                // normalized = l * 255 / background: pixels at the local background level
-                // land near 255 (white), ink stays dark relative to its neighborhood — the
-                // page's overall shading (shadow) is what "background" captures and removes.
-                Core.divide(lFloat, bgFloat, normFloat, 255.0)
-                normFloat.convertTo(lNormalized, CvType.CV_8U)
-
-                val clahe = Imgproc.createCLAHE(2.0, Size(8.0, 8.0))
-                clahe.apply(lNormalized, lFinal)
-
-                val mergedChannels = arrayListOf(lFinal, channels[1], channels[2])
-                val merged = Mat()
-                val bgr = Mat()
-                try {
-                    Core.merge(mergedChannels, merged)
-                    Imgproc.cvtColor(merged, bgr, Imgproc.COLOR_Lab2BGR)
-                    ImageIO.writeOrThrow(bgr, outputPath)
-                } finally {
-                    merged.release()
-                    bgr.release()
-                }
-            } finally {
-                background.release()
-                lFloat.release()
-                bgFloat.release()
-                normFloat.release()
-                lNormalized.release()
-                lFinal.release()
-            }
+            val out = whiten(src)
+            try { ImageIO.writeOrThrow(out, outputPath) } finally { out.release() }
         } finally {
-            channels.forEach { it.release() }
-            lab.release()
             src.release()
         }
         return mapOf("outputPath" to outputPath)

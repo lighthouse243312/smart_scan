@@ -122,7 +122,7 @@
   "formatPng": "PNG images",
   "formatPdfDesc": "One file, one A4 page per scan",
   "formatWordDesc": "A .docx file for Word or Google Docs",
-  "formatPngDesc": "One full-quality image per page",
+  "formatPngDesc": "One full-quality image per page, shared together. For a single file, choose PDF",
   "shareFormat": "Share {format}",
   "@shareFormat": {
     "placeholders": {

@@ -14,6 +14,8 @@ enum ImageProcessingChannel {
     static let channelName = "beacon_smart_scan/image_processing"
 
     static func register(messenger: FlutterBinaryMessenger) {
+        // the segmentation model loads while the user picks a page, not on the first erase
+        DispatchQueue.global(qos: .utility).async { ImageProcessingOpenCV.warmUp() }
         let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
         channel.setMethodCallHandler { call, result in
             DispatchQueue.global(qos: .userInitiated).async {

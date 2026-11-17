@@ -217,7 +217,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get formatWordDesc => 'Word나 Google 문서에서 여는 .docx 파일';
 
   @override
-  String get formatPngDesc => '페이지마다 원본 화질 이미지 한 장';
+  String get formatPngDesc =>
+      '페이지마다 원본 화질 이미지 한 장, 한 번에 공유합니다. 파일 하나로 받으려면 PDF를 선택하세요';
 
   @override
   String shareFormat(String format) {

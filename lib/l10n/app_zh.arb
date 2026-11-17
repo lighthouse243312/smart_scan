@@ -64,7 +64,7 @@
   "formatPng": "PNG 图片",
   "formatPdfDesc": "一个文件，每页一张 A4",
   "formatWordDesc": "可用 Word 或 Google 文档打开的 .docx 文件",
-  "formatPngDesc": "每页一张原画质图片",
+  "formatPngDesc": "每页一张原画质图片，一次全部分享。如需单个文件，请选择 PDF",
   "shareFormat": "分享 {format}",
   "saveImages": "保存图片",
   "newDocument": "新建文档",
