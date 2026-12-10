@@ -54,8 +54,15 @@ enum ImageProcessingChannel {
             case "removeShadow":
                 let inputPath = try requireString(args, "inputPath")
                 let outputPath = try requireString(args, "outputPath")
-                try ImageProcessingOpenCV.removeShadow(atPath: inputPath, outputPath: outputPath)
+                let filter = (args["filter"] as? String) ?? "bright"
+                try ImageProcessingOpenCV.removeShadow(atPath: inputPath, outputPath: outputPath, filter: filter)
                 return ["outputPath": outputPath]
+
+            case "fitPaper":
+                let inputPath = try requireString(args, "inputPath")
+                let outputPath = try requireString(args, "outputPath")
+                let how = try ImageProcessingOpenCV.fitPaper(atPath: inputPath, outputPath: outputPath)
+                return ["outputPath": outputPath, "method": how]
 
             case "rotate":
                 let inputPath = try requireString(args, "inputPath")

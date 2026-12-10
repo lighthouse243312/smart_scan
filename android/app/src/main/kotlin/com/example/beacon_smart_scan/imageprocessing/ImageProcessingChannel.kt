@@ -76,6 +76,12 @@ object ImageProcessingChannel {
                 ShadowRemover.removeShadow(
                     requirePath(call, "inputPath"),
                     requirePath(call, "outputPath"),
+                    call.argument<String>("filter") ?: "bright",
+                )
+            "fitPaper" ->
+                PaperFit.fitPaper(
+                    requirePath(call, "inputPath"),
+                    requirePath(call, "outputPath"),
                 )
             "rotate" ->
                 Rotator.rotate(

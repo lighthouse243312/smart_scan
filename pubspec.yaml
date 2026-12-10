@@ -55,6 +55,7 @@ dependencies:
   firebase_crashlytics: ^5.4.0
   package_info_plus: ^9.0.1
   android_id: ^0.5.2+1
+  google_fonts: ^9.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

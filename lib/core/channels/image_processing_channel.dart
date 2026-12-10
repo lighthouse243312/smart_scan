@@ -43,11 +43,27 @@ class ImageProcessingChannel {
     return result!['outputPath'] as String;
   }
 
+  /// Whitens the page, then gives it the look of [filter]: "bright", "gray" or "bw".
   static Future<String> removeShadow({
     required String inputPath,
     required String outputPath,
+    String filter = 'bright',
   }) async {
     final result = await _channel.invokeMapMethod<String, dynamic>('removeShadow', {
+      'inputPath': inputPath,
+      'outputPath': outputPath,
+      'filter': filter,
+    });
+    return result!['outputPath'] as String;
+  }
+
+  /// Brings a page whose proportions are close to A4 to exactly A4 (the long side kept); any
+  /// other page is copied unchanged.
+  static Future<String> fitPaper({
+    required String inputPath,
+    required String outputPath,
+  }) async {
+    final result = await _channel.invokeMapMethod<String, dynamic>('fitPaper', {
       'inputPath': inputPath,
       'outputPath': outputPath,
     });

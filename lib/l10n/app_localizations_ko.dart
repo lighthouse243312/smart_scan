@@ -121,6 +121,27 @@ class AppLocalizationsKo extends AppLocalizations {
   String get processed => '처리됨';
 
   @override
+  String get filterOriginal => '원본';
+
+  @override
+  String get filterBright => '밝게';
+
+  @override
+  String get filterGray => '회색';
+
+  @override
+  String get filterBw => '흑백';
+
+  @override
+  String get heroTagline => '스캔 · 정리 · 재사용';
+
+  @override
+  String get addPage => '페이지 추가';
+
+  @override
+  String get tune => '조정';
+
+  @override
   String get exportNow => '바로 내보내기';
 
   @override

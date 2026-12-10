@@ -94,8 +94,17 @@ class InkHarness : Instrumentation() {
                 }
                 out.putString(REPORT_KEY_STREAMRESULT, sb.toString()); finish(0, out); return
             }
-            val input = File(dir, args.getString("input") ?: error("missing -e input")).path
-            val clean = args.getString("clean")?.let { File(dir, it).path } ?: input
+            var input = File(dir, args.getString("input") ?: error("missing -e input")).path
+            var clean = args.getString("clean")?.let { File(dir, it).path } ?: input
+            if (args.getString("asapp") == "1") {
+                // -e asapp 1: an imported page as the app has it (PDF/library): straightened, and the
+                // erase drawn on the whitened copy
+                val st = input.substringBeforeLast('.') + "_st.png"
+                com.example.beacon_smart_scan.imageprocessing.Straightener.straighten(input, st)
+                val wh = input.substringBeforeLast('.') + "_wh.png"
+                com.example.beacon_smart_scan.imageprocessing.ShadowRemover.removeShadow(st, wh)
+                input = st; clean = wh
+            }
             val s = (args.getString("sensitivity") ?: "0.6").toDouble().coerceIn(0.0, 1.0)
             val base = input.substringBeforeLast('.') + (args.getString("tag") ?: "")
             args.getString("usemask")?.let { m ->
@@ -120,6 +129,7 @@ class InkHarness : Instrumentation() {
             com.example.beacon_smart_scan.imageprocessing.WordLetters.enabled = args.getString("wordletters") != "0"
             com.example.beacon_smart_scan.imageprocessing.PenLetters.enabled = args.getString("penletters") != "0"
             com.example.beacon_smart_scan.imageprocessing.PrintTips.enabled = args.getString("tips") != "0"
+            com.example.beacon_smart_scan.imageprocessing.LoneLetters.enabled = args.getString("lone") != "0"
             args.getString("pltwin")?.let { com.example.beacon_smart_scan.imageprocessing.PenLetters.TWIN = it.toFloat() }
             com.example.beacon_smart_scan.imageprocessing.PrintRecognition.readStruck = args.getString("ocrstruck") != "0"
             com.example.beacon_smart_scan.imageprocessing.BoldPrint.enabled = args.getString("bold") != "0"
@@ -211,6 +221,7 @@ class InkHarness : Instrumentation() {
             report.append(com.example.beacon_smart_scan.imageprocessing.WordLetters.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.PenLetters.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.PrintTips.report)
+            report.append(com.example.beacon_smart_scan.imageprocessing.LoneLetters.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.PenLetters.dbg.toString().take(60000))
             report.append(com.example.beacon_smart_scan.imageprocessing.GlyphUnder.report)
             report.append(com.example.beacon_smart_scan.imageprocessing.PrintRecognition.report)

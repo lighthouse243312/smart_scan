@@ -29,10 +29,19 @@ typedef NS_ENUM(NSInteger, ImageProcessingErrorCode) {
 /// for the model's load and first-prediction setup (about half a second on an iPhone 13).
 + (void)warmUp NS_SWIFT_NAME(warmUp());
 
+/// Whitens the page, then gives it the look of `filter`: "bright", "gray" or "bw" (Whiten.hpp).
 + (BOOL)removeShadowAtPath:(NSString *)inputPath
                  outputPath:(NSString *)outputPath
+                     filter:(NSString *)filter
                       error:(NSError **)error
-    NS_SWIFT_NAME(removeShadow(atPath:outputPath:));
+    NS_SWIFT_NAME(removeShadow(atPath:outputPath:filter:));
+
+/// Brings a page close to A4 proportions to exactly A4 (PaperFit.hpp); any other page is copied
+/// unchanged. Returns "a4" or "kept".
++ (nullable NSString *)fitPaperAtPath:(NSString *)inputPath
+                            outputPath:(NSString *)outputPath
+                                 error:(NSError **)error
+    NS_SWIFT_NAME(fitPaper(atPath:outputPath:));
 
 /// Manual 90°-step rotation — document scanners crop the page rectangle correctly but don't
 /// know which edge is "up" for reading, so this lets the user fix orientation by hand.

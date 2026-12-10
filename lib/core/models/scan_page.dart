@@ -1,3 +1,5 @@
+import 'page_filter.dart';
+
 /// One page of a scan session, tracking the image path at each processing step so the user
 /// can compare before/after and so a step can be re-run without re-doing earlier ones.
 class ScanPage {
@@ -6,6 +8,7 @@ class ScanPage {
     this.storedPageId,
     this.sharpenedPath,
     this.shadowRemovedPath,
+    this.cleanFilter,
     this.maskPath,
     this.maskCoverage = 0,
     this.maskSettings,
@@ -21,6 +24,9 @@ class ScanPage {
 
   final String? sharpenedPath;
   final String? shadowRemovedPath;
+
+  /// The filter [shadowRemovedPath] was made with.
+  final PageFilter? cleanFilter;
 
   /// Handwriting mask for [cleanPath] (alpha = handwriting); null until detection has run.
   final String? maskPath;
@@ -57,6 +63,7 @@ class ScanPage {
       storedPageId: storedPageId ?? this.storedPageId,
       sharpenedPath: sharpenedPath ?? this.sharpenedPath,
       shadowRemovedPath: shadowRemovedPath ?? this.shadowRemovedPath,
+      cleanFilter: cleanFilter,
       maskPath: maskPath ?? this.maskPath,
       maskCoverage: maskCoverage ?? this.maskCoverage,
       maskSettings: maskSettings,

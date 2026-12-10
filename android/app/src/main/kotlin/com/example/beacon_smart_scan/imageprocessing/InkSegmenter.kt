@@ -147,6 +147,7 @@ object InkSegmenter {
                 if (!ColourSplit.laterPass) WordLetters.apply(src, hw, outPrint, overlap)
                 if (!ColourSplit.laterPass) PenLetters.apply(src, hw, outPrint, overlap)
                 if (!ColourSplit.laterPass) PrintTips.apply(src, hw, outPrint, overlap)
+                if (!ColourSplit.laterPass) LoneLetters.apply(src, hw, outPrint, overlap)
                 val glyphs = if (!ColourSplit.laterPass) GlyphUnder.apply(src, hw, outPrint, overlap) else null
                 lap("tick+loops")
                 timing = tb.toString() + "\n"

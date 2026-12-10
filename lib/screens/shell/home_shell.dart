@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/firebase/firebase_setup.dart';
 import '../capture/capture_screen.dart';
+import '../../state/scan_session.dart';
 import '../library/library_screen.dart';
+import '../processing/processing_preview_screen.dart';
 
 /// App frame: Scan / Documents tabs (an Account tab can join when sign-in exists). Each tab keeps its state when switching.
 class HomeShell extends StatefulWidget {
@@ -40,22 +43,35 @@ class _HomeShellState extends State<HomeShell> {
         index: _index,
         children: const [CaptureScreen(), LibraryScreen()],
       ),
+      // on Documents, a new scan is one tap away too
+      floatingActionButton: _index == HomeShell.documentsTab
+          ? FloatingActionButton.extended(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              onPressed: () async {
+                final session = context.read<ScanSession>();
+                if (session.isProcessing) return;
+                final ok = await session.capture();
+                if (ok && context.mounted) {
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProcessingPreviewScreen()));
+                }
+              },
+              icon: const Icon(Icons.photo_camera_rounded),
+              label: Text(l.tabScan),
+            )
+          : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: _select,
-        backgroundColor: AppColors.surface,
-        indicatorColor: AppColors.primarySoft,
-        surfaceTintColor: Colors.transparent,
-        height: 68,
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.document_scanner_outlined),
-            selectedIcon: const Icon(Icons.document_scanner_rounded, color: AppColors.primary),
+            selectedIcon: const Icon(Icons.document_scanner_rounded),
             label: l.tabScan,
           ),
           NavigationDestination(
             icon: const Icon(Icons.folder_outlined),
-            selectedIcon: const Icon(Icons.folder_rounded, color: AppColors.primary),
+            selectedIcon: const Icon(Icons.folder_rounded),
             label: l.tabDocuments,
           ),
         ],

@@ -122,6 +122,27 @@ class AppLocalizationsVi extends AppLocalizations {
   String get processed => 'Đã xử lý';
 
   @override
+  String get filterOriginal => 'Gốc';
+
+  @override
+  String get filterBright => 'Trắng sáng';
+
+  @override
+  String get filterGray => 'Xám';
+
+  @override
+  String get filterBw => 'Đen trắng';
+
+  @override
+  String get heroTagline => 'Quét · Làm sạch · Dùng lại';
+
+  @override
+  String get addPage => 'Thêm trang';
+
+  @override
+  String get tune => 'Tinh chỉnh';
+
+  @override
   String get exportNow => 'Xuất ngay';
 
   @override

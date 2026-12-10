@@ -124,6 +124,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get processed => 'Processed';
 
   @override
+  String get filterOriginal => 'Original';
+
+  @override
+  String get filterBright => 'Bright';
+
+  @override
+  String get filterGray => 'Grey';
+
+  @override
+  String get filterBw => 'B&W';
+
+  @override
+  String get heroTagline => 'Scan · Clean · Reuse';
+
+  @override
+  String get addPage => 'Add page';
+
+  @override
+  String get tune => 'Tune';
+
+  @override
   String get exportNow => 'Export now';
 
   @override

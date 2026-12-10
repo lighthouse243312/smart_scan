@@ -23,12 +23,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace whiten {
 
 constexpr int kWork = 1000;            // analysis size (long side) for the paper estimate
 constexpr double kPictureGrad = 14.0;  // mean gradient inside a dark region above which it is a picture
+constexpr double kSolidDark = 0.45;    // a solid fill: darker than this share of the paper, a few letters wide
+constexpr float kFloorDevs = 5.0f;     // shading left on the paper: median + this many robust deviations
+constexpr float kFloorCap = 0.25f;     // ... but never more darkness than this mapped to white
+constexpr double kInkGamma = 1.5;      // brightness^gamma: deepens ink, paper stays white
+constexpr double kSharpen = 0.8;       // unsharp-mask amount at the stroke width
+constexpr double kBwRamp = 18.0;       // grey levels either side of the black/white threshold
 
 /// Median height of dark blobs (letters) of `gray` at the working scale `s`.
 inline double TextHeight(const cv::Mat &gray, double s) {
@@ -84,6 +91,20 @@ inline cv::Mat Whiten(const cv::Mat &src) {
             if (cv::countNonZero(inner) < 50 || cv::mean(mag, inner)[0] <= kPictureGrad) continue;
             pictures |= region;
         }
+        // solid dark fills (a black notice with white text): their own estimate is a speckle of
+        // black and the letters the closing spread, and dividing by it made coloured noise; found
+        // on the page itself, median-filtered at the letter size so the letters vanish
+        {
+            cv::Mat sg, fl, fs, fc;
+            cv::cvtColor(small, sg, cv::COLOR_BGR2GRAY);
+            cv::medianBlur(sg, sg, kk);
+            const int m = cv::connectedComponentsWithStats(sg < kSolidDark * pageLevel, fl, fs, fc, 8);
+            for (int i = 1; i < m; i++) {
+                if (fs.at<int>(i, cv::CC_STAT_AREA) < 4 * th * th) continue;
+                if (fs.at<int>(i, cv::CC_STAT_WIDTH) < 2 * th || fs.at<int>(i, cv::CC_STAT_HEIGHT) < 2 * th) continue;
+                pictures |= (fl == i);
+            }
+        }
         if (cv::countNonZero(pictures)) {
             cv::dilate(pictures, pictures, band);
             // the page's paper colour: the brightest of the estimate, per channel
@@ -119,16 +140,39 @@ inline cv::Mat Whiten(const cv::Mat &src) {
     for (float &x : v) x = std::fabs(x - med);
     std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
     const float mad = v[v.size() / 2];
-    const float floor = std::min(0.2f, med + 4.0f * 1.4826f * mad);
+    const float floor = std::min(kFloorCap, med + kFloorDevs * 1.4826f * mad);
     d = (d - cv::Scalar(floor, floor, floor)) * (1.0 / (1.0 - floor));
     cv::max(d, 0.0, d);
+    cv::min(d, 1.0, d);
+    cv::Mat b = cv::Scalar(1, 1, 1) - d;
+    // ink deepened: the paper (1) stays white, faint and mid-tone strokes get darker
+    cv::pow(b, kInkGamma, b);
     cv::Mat out;
-    cv::Mat(cv::Scalar(1, 1, 1) - d).convertTo(out, CV_8UC3, 255.0);
+    b.convertTo(out, CV_8UC3, 255.0);
     // sharpen at the stroke width (about a sixth of the text height, at full size)
     const double stroke = th / s / 6.0;
     cv::Mat blurred;
     cv::GaussianBlur(out, blurred, cv::Size(0, 0), std::max(0.8, stroke));
-    cv::addWeighted(out, 1.5, blurred, -0.5, 0, out);
+    cv::addWeighted(out, 1.0 + kSharpen, blurred, -kSharpen, 0, out);
+    return out;
+}
+
+/// The page look the user picked: "bright" (whitened, the default), "gray" (whitened, then grey)
+/// or "bw" (whitened, then black ink on white with soft edges, threshold by Otsu).
+inline cv::Mat Enhance(const cv::Mat &src, const std::string &filter) {
+    cv::Mat white = Whiten(src);
+    if (filter != "gray" && filter != "bw") return white;
+    cv::Mat g;
+    cv::cvtColor(white, g, cv::COLOR_BGR2GRAY);
+    if (filter == "bw") {
+        cv::Mat bin;
+        const double t = cv::threshold(g, bin, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+        // a steep ramp around the threshold instead of a hard cut: edges stay smooth
+        const double lo = std::max(0.0, t - kBwRamp), gain = 255.0 / (2 * kBwRamp);
+        g.convertTo(g, CV_8U, gain, -lo * gain);
+    }
+    cv::Mat out;
+    cv::cvtColor(g, out, cv::COLOR_GRAY2BGR);
     return out;
 }
 

@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/models/page_filter.dart';
 import '../../core/theme/app_theme.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/scan_session.dart';
 import '../../widgets/page_strip.dart';
+import '../../widgets/step_progress_indicator.dart';
 import '../export/export_screen.dart';
 import '../review/handwriting_review_screen.dart';
 
@@ -30,7 +32,7 @@ class _ProcessingPreviewScreenState extends State<ProcessingPreviewScreen> {
 
   void _processIfNeeded() {
     final session = context.read<ScanSession>();
-    if (session.currentPage != null && session.currentPage!.shadowRemovedPath == null && !session.isProcessing) {
+    if (session.currentPage != null && session.needsProcessing(session.currentPage!) && !session.isProcessing) {
       session.processCurrentPage();
     }
   }
@@ -129,33 +131,17 @@ class _ProcessingPreviewScreenState extends State<ProcessingPreviewScreen> {
     final session = context.watch<ScanSession>();
     final page = session.currentPage;
     final l = AppLocalizations.of(context);
+    final busy = session.isProcessing || page == null;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(session.pages.length > 1 ? l.pageOf(session.currentPageIndex + 1, session.pages.length) : l.processTitle),
-        actions: [
-          IconButton(
-            tooltip: l.rotateLeft,
-            icon: const Icon(Icons.rotate_left_rounded),
-            onPressed: session.isProcessing || page == null ? null : () => session.rotateCurrentPage(clockwise: false),
-          ),
-          IconButton(
-            tooltip: l.rotateRight,
-            icon: const Icon(Icons.rotate_right_rounded),
-            onPressed: session.isProcessing || page == null ? null : () => session.rotateCurrentPage(clockwise: true),
-          ),
-          IconButton(
-            tooltip: l.deletePage,
-            icon: const Icon(Icons.delete_outline_rounded),
-            onPressed: session.isProcessing || page == null ? null : () => _confirmRemove(session),
-          ),
-        ],
       ),
       body: page == null
           ? const SizedBox.shrink()
           : Column(
               children: [
-                const SizedBox(height: 8),
+                const StepProgressIndicator(currentStep: ScanStep.processing),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -164,6 +150,7 @@ class _ProcessingPreviewScreenState extends State<ProcessingPreviewScreen> {
                         color: AppColors.surface,
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(color: AppColors.line),
+                        boxShadow: AppColors.liftShadow,
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: session.isProcessing
@@ -173,14 +160,31 @@ class _ProcessingPreviewScreenState extends State<ProcessingPreviewScreen> {
                                 null => l.processing,
                               },
                             )
-                          : InteractiveViewer(
-                              maxScale: 6,
-                              child: Center(
-                                child: Image.file(
-                                  File(_showOriginal ? page.originalPath : page.displayPath),
-                                  gaplessPlayback: true,
+                          : Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: InteractiveViewer(
+                                    maxScale: 6,
+                                    child: Center(
+                                      child: Image.file(
+                                        File(_showOriginal ? page.originalPath : page.displayPath),
+                                        gaplessPlayback: true,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                // before / after: shows the page as captured while switched on
+                                if (page.shadowRemovedPath != null && session.filter != PageFilter.original)
+                                  Positioned(
+                                    right: 10,
+                                    top: 10,
+                                    child: _CompareButton(
+                                      label: _showOriginal ? l.original : l.processed,
+                                      active: _showOriginal,
+                                      onTap: () => setState(() => _showOriginal = !_showOriginal),
+                                    ),
+                                  ),
+                              ],
                             ),
                     ),
                   ),
@@ -190,67 +194,203 @@ class _ProcessingPreviewScreenState extends State<ProcessingPreviewScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     child: Text(session.lastError!, style: const TextStyle(color: AppColors.danger)),
                   ),
-                if (page.shadowRemovedPath != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      segments: [
-                        ButtonSegment(value: true, label: Text(l.original)),
-                        ButtonSegment(value: false, label: Text(l.processed)),
-                      ],
-                      selected: {_showOriginal},
-                      onSelectionChanged: (s) => setState(() => _showOriginal = s.first),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                PageStrip(
-                  pages: session.pages,
-                  selected: session.currentPageIndex,
-                  onSelect: (i) {
-                    session.selectPage(i);
-                    _processIfNeeded();
-                  },
-                  onAdd: session.isProcessing ? null : () => _addPages(session),
+                _FilterBar(
+                  selected: session.filter,
+                  onSelect: session.isProcessing ? null : session.setFilter,
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
                   child: Row(
                     children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.ios_share_rounded),
-                          onPressed: session.isProcessing
-                              ? null
-                              : () async {
-                                  await session.processRemainingPages();
-                                  if (!context.mounted || session.lastError != null) return;
-                                  session.goToExport();
-                                  Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const ExportScreen()));
-                                },
-                          label: Text(l.exportNow),
-                        ),
+                      _ToolButton(
+                        icon: Icons.rotate_left_rounded,
+                        label: l.rotateLeft,
+                        onTap: busy ? null : () => session.rotateCurrentPage(clockwise: false),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton.icon(
-                          icon: const Icon(Icons.auto_fix_high_rounded),
-                          onPressed: session.isProcessing || page.shadowRemovedPath == null
-                              ? null
-                              : () async {
-                                  await session.detectHandwriting();
-                                  if (context.mounted && session.lastError == null) {
-                                    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HandwritingReviewScreen()));
-                                  }
-                                },
-                          label: Text(l.eraseWritingShort),
-                        ),
+                      _ToolButton(
+                        icon: Icons.rotate_right_rounded,
+                        label: l.rotateRight,
+                        onTap: busy ? null : () => session.rotateCurrentPage(clockwise: true),
+                      ),
+                      _ToolButton(
+                        icon: Icons.add_photo_alternate_outlined,
+                        label: l.addPage,
+                        onTap: busy ? null : () => _addPages(session),
+                      ),
+                      _ToolButton(
+                        icon: Icons.delete_outline_rounded,
+                        label: l.deletePage,
+                        color: AppColors.danger,
+                        onTap: busy ? null : () => _confirmRemove(session),
                       ),
                     ],
                   ),
                 ),
+                if (session.pages.length > 1) ...[
+                  const SizedBox(height: 6),
+                  PageStrip(
+                    pages: session.pages,
+                    selected: session.currentPageIndex,
+                    onSelect: (i) {
+                      session.selectPage(i);
+                      _processIfNeeded();
+                    },
+                  ),
+                ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: SafeArea(
+                    top: false,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.ios_share_rounded),
+                            onPressed: session.isProcessing
+                                ? null
+                                : () async {
+                                    await session.processRemainingPages();
+                                    if (!context.mounted || session.lastError != null) return;
+                                    session.goToExport();
+                                    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const ExportScreen()));
+                                  },
+                            label: Text(l.exportNow, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 3,
+                          child: FilledButton.icon(
+                            icon: const Icon(Icons.auto_fix_high_rounded),
+                            onPressed: session.isProcessing || session.needsProcessing(page)
+                                ? null
+                                : () async {
+                                    await session.detectHandwriting();
+                                    if (context.mounted && session.lastError == null) {
+                                      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HandwritingReviewScreen()));
+                                    }
+                                  },
+                            label: Text(l.eraseWritingShort, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
+    );
+  }
+}
+
+/// A labelled tool under the page (rotate, add, delete).
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({required this.icon, required this.label, required this.onTap, this.color = AppColors.ink});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = onTap == null ? AppColors.muted.withValues(alpha: 0.5) : color;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: c, size: 24),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The before / after switch floating on the page preview.
+class _CompareButton extends StatelessWidget {
+  const _CompareButton({required this.label, required this.active, required this.onTap});
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active ? AppColors.ink : AppColors.surface.withValues(alpha: 0.94),
+      shape: StadiumBorder(side: BorderSide(color: active ? AppColors.ink : AppColors.line)),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.compare_rounded, size: 16, color: active ? Colors.white : AppColors.primary),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(color: active ? Colors.white : AppColors.ink),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The page looks to choose from: original, bright (default), grey, black and white.
+class _FilterBar extends StatelessWidget {
+  const _FilterBar({required this.selected, required this.onSelect});
+
+  final PageFilter selected;
+  final ValueChanged<PageFilter>? onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final items = [
+      (PageFilter.original, Icons.image_outlined, l.filterOriginal),
+      (PageFilter.bright, Icons.wb_sunny_outlined, l.filterBright),
+      (PageFilter.gray, Icons.gradient_rounded, l.filterGray),
+      (PageFilter.bw, Icons.contrast_rounded, l.filterBw),
+    ];
+    return SizedBox(
+      height: 48,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final (filter, icon, label) = items[i];
+          final on = filter == selected;
+          return ChoiceChip(
+            avatar: Icon(icon, size: 18, color: on ? Colors.white : AppColors.muted),
+            label: Text(label, style: TextStyle(color: on ? Colors.white : AppColors.ink)),
+            showCheckmark: false,
+            selected: filter == selected,
+            onSelected: onSelect == null ? null : (_) => onSelect!(filter),
+          );
+        },
+      ),
     );
   }
 }

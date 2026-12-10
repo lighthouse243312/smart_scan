@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models/handwriting_method.dart';
+import '../core/models/page_filter.dart';
 import '../core/models/saved_document.dart';
 import '../core/models/scan_page.dart';
 import '../services/document_scanner_service.dart';
@@ -20,7 +22,9 @@ class ScanSession extends ChangeNotifier {
     ImageProcessingService? imageProcessingService,
   })  : _scannerService = scannerService ?? DocumentScannerService(),
         _imagePickerService = imagePickerService ?? ImagePickerService(),
-        _imageProcessingService = imageProcessingService ?? ImageProcessingService();
+        _imageProcessingService = imageProcessingService ?? ImageProcessingService() {
+    _loadFilter();
+  }
 
   /// Where captures are archived as they are taken (null: no archive, e.g. in tests).
   final DocumentLibrary? library;
@@ -35,6 +39,38 @@ class ScanSession extends ChangeNotifier {
   /// Which detector builds the mask, and how aggressively (0-1, higher = erase more).
   HandwritingMethod method = HandwritingMethod.segmentation;
   double sensitivity = 0.6;
+
+  static const _filterKey = 'page_filter';
+
+  /// The look every processed page gets; the last choice is remembered for the next scan.
+  PageFilter filter = PageFilter.bright;
+
+  Future<void> _loadFilter() async {
+    try {
+      filter = PageFilter.fromName((await SharedPreferences.getInstance()).getString(_filterKey));
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Whether [p] still has to be (re)processed: never processed, or with another filter.
+  bool needsProcessing(ScanPage p) => p.shadowRemovedPath == null || p.cleanFilter != filter;
+
+  /// The processed image of [originalPath] with the current [filter].
+  Future<String> _clean(String originalPath) async => filter == PageFilter.original
+      ? originalPath
+      : _imageProcessingService.removeShadow(originalPath, filter: filter);
+
+  /// Switches the filter: the current page is processed again at once, the others when shown or
+  /// exported ([processRemainingPages]).
+  Future<void> setFilter(PageFilter f) async {
+    if (f == filter) return;
+    filter = f;
+    notifyListeners();
+    try {
+      await (await SharedPreferences.getInstance()).setString(_filterKey, f.name);
+    } catch (_) {}
+    await processCurrentPage();
+  }
 
   final List<ScanPage> _pages = [];
   List<ScanPage> get pages => List.unmodifiable(_pages);
@@ -57,7 +93,10 @@ class ScanSession extends ChangeNotifier {
   bool _maskStale(ScanPage p) => p.maskPath == null || p.maskSettings != detectionSettings;
 
   Future<bool> capture() async {
-    final paths = await _guarded(() => _scannerService.scan());
+    // the scanner squares the sheet; a sheet that is nearly A4 is then brought to exactly A4
+    final paths = await _guarded(() async => [
+          for (final p in await _scannerService.scan()) await _imageProcessingService.fitPaper(p),
+        ]);
     if (paths == null || paths.isEmpty) return false;
     await _addPages(paths);
     currentPageIndex = _pages.length - paths.length;
@@ -77,7 +116,8 @@ class ScanSession extends ChangeNotifier {
         // is both): cut the sheet out of the desk / hand around it, then level its lines
         final upright = await _imageProcessingService.importImage(p);
         final cropped = await _imageProcessingService.cropToPage(upright);
-        imported.add(await _imageProcessingService.straighten(cropped));
+        final level = await _imageProcessingService.straighten(cropped);
+        imported.add(await _imageProcessingService.fitPaper(level));
       }
       return imported;
     });
@@ -107,12 +147,14 @@ class ScanSession extends ChangeNotifier {
     return true;
   }
 
-  /// Whitens the current page (shadows and colour cast out, then sharpened at the stroke scale —
-  /// one native step: sharpening first would sharpen the shadow and its noise too).
+  /// Processes the current page with [filter]: whitened (shadows and colour cast out, then
+  /// sharpened at the stroke scale — one native step: sharpening first would sharpen the shadow
+  /// and its noise too), then given the filter's look.
   Future<void> processCurrentPage() async {
     final page = currentPage;
     if (page == null) return;
-    final whitened = await _guarded(() => _imageProcessingService.removeShadow(page.originalPath));
+    final used = filter;
+    final whitened = await _guarded(() => _clean(page.originalPath));
     if (whitened == null) return;
     // A fresh ScanPage, not copyWith: any mask/erase result was computed from the previous
     // processed image and no longer lines up with this one.
@@ -120,6 +162,7 @@ class ScanSession extends ChangeNotifier {
       originalPath: page.originalPath,
       storedPageId: page.storedPageId,
       shadowRemovedPath: whitened,
+      cleanFilter: used,
     );
     notifyListeners();
   }
@@ -178,6 +221,7 @@ class ScanSession extends ChangeNotifier {
       storedPageId: page.storedPageId,
       sharpenedPath: page.sharpenedPath,
       shadowRemovedPath: page.shadowRemovedPath,
+      cleanFilter: page.cleanFilter,
       maskPath: result.maskPath,
       maskCoverage: result.coverage,
       maskSettings: detectionSettings,
@@ -284,16 +328,17 @@ class ScanSession extends ChangeNotifier {
   /// Whitens every page that has not been processed yet, so an export never ships a raw capture
   /// next to cleaned pages.
   Future<void> processRemainingPages() async {
-    final pending = [for (var i = 0; i < _pages.length; i++) if (_pages[i].shadowRemovedPath == null) i];
+    final pending = [for (var i = 0; i < _pages.length; i++) if (needsProcessing(_pages[i])) i];
     if (pending.isEmpty) return;
     await _guarded(() async {
       for (final i in pending) {
         final page = _pages[i];
-        final whitened = await _imageProcessingService.removeShadow(page.originalPath);
+        final whitened = await _clean(page.originalPath);
         _pages[i] = ScanPage(
           originalPath: page.originalPath,
           storedPageId: page.storedPageId,
           shadowRemovedPath: whitened,
+          cleanFilter: filter,
         );
         notifyListeners();
       }

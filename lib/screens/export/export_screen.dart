@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/export_service.dart';
 import '../../state/scan_session.dart';
+import '../../widgets/step_progress_indicator.dart';
 
 /// Last step: preview every page, pick PDF / Word / PNG, then share or save.
 class ExportScreen extends StatefulWidget {
@@ -92,6 +93,7 @@ class _ExportScreenState extends State<ExportScreen> {
             ? const SizedBox.shrink()
             : Column(
                 children: [
+                  if (fromSession) const StepProgressIndicator(currentStep: ScanStep.export),
                   Expanded(
                     child: PageView.builder(
                       controller: _pageController,
@@ -104,13 +106,7 @@ class _ExportScreenState extends State<ExportScreen> {
                             color: AppColors.surface,
                             borderRadius: BorderRadius.circular(18),
                             border: Border.all(color: AppColors.line),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppColors.ink.withValues(alpha: 0.05),
-                                blurRadius: 16,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
+                            boxShadow: AppColors.liftShadow,
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: InteractiveViewer(maxScale: 5, child: Center(child: Image.file(File(paths[i])))),
@@ -140,12 +136,6 @@ class _ExportScreenState extends State<ExportScreen> {
                             decoration: InputDecoration(
                               labelText: l.fileName,
                               prefixIcon: const Icon(Icons.edit_note_rounded),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                borderSide: BorderSide.none,
-                              ),
                             ),
                           ),
                           const SizedBox(height: 14),

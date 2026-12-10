@@ -121,6 +121,27 @@ class AppLocalizationsJa extends AppLocalizations {
   String get processed => '処理済み';
 
   @override
+  String get filterOriginal => 'オリジナル';
+
+  @override
+  String get filterBright => 'ホワイト';
+
+  @override
+  String get filterGray => 'グレー';
+
+  @override
+  String get filterBw => '白黒';
+
+  @override
+  String get heroTagline => 'スキャン・クリーン・再利用';
+
+  @override
+  String get addPage => 'ページ追加';
+
+  @override
+  String get tune => '調整';
+
+  @override
   String get exportNow => '今すぐ書き出す';
 
   @override

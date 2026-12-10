@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import '../core/channels/image_processing_channel.dart';
 import '../core/models/handwriting_method.dart';
+import '../core/models/page_filter.dart';
 import '../core/utils/temp_paths.dart';
 
 /// App-level exception surfaced from the native pipeline (wraps [PlatformException]).
@@ -21,9 +22,15 @@ class ImageProcessingService {
         return ImageProcessingChannel.sharpen(inputPath: inputPath, outputPath: outputPath);
       });
 
-  Future<String> removeShadow(String inputPath) => _run(() async {
+  Future<String> removeShadow(String inputPath, {PageFilter filter = PageFilter.bright}) => _run(() async {
         final outputPath = await TempPaths.next('shadow_removed.png');
-        return ImageProcessingChannel.removeShadow(inputPath: inputPath, outputPath: outputPath);
+        return ImageProcessingChannel.removeShadow(inputPath: inputPath, outputPath: outputPath, filter: filter.native);
+      });
+
+  /// Squares a cropped page that is nearly A4 to exactly A4 (see [ImageProcessingChannel.fitPaper]).
+  Future<String> fitPaper(String inputPath) => _run(() async {
+        final outputPath = await TempPaths.next('paper.png');
+        return ImageProcessingChannel.fitPaper(inputPath: inputPath, outputPath: outputPath);
       });
 
   /// Converts a picture picked from outside the app into the pipeline's upright PNG (lossless: no

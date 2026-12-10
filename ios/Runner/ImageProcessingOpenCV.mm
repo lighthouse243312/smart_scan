@@ -28,6 +28,7 @@
 #import "Straighten.hpp"
 #import "PageCrop.hpp"
 #import "Whiten.hpp"
+#import "PaperFit.hpp"
 
 NSString *const ImageProcessingErrorDomain = @"ImageProcessingOpenCV";
 
@@ -1447,11 +1448,24 @@ quarterTurnsClockwise:(NSInteger)quarterTurnsClockwise
 
 + (BOOL)removeShadowAtPath:(NSString *)inputPath
                  outputPath:(NSString *)outputPath
+                     filter:(NSString *)filter
                       error:(NSError **)error {
     cv::Mat src;
     if (!ReadOrFail(inputPath, &src, error)) return NO;
-    // shadows, uneven light and colour cast out, then sharpened at the stroke scale (Whiten.hpp)
-    return WriteOrFail(whiten::Whiten(src), outputPath, error);
+    // shadows, uneven light and colour cast out, then sharpened at the stroke scale, then the
+    // filter's look (Whiten.hpp)
+    return WriteOrFail(whiten::Enhance(src, filter.UTF8String), outputPath, error);
+}
+
++ (nullable NSString *)fitPaperAtPath:(NSString *)inputPath
+                            outputPath:(NSString *)outputPath
+                                 error:(NSError **)error {
+    cv::Mat src;
+    if (!ReadOrFail(inputPath, &src, error)) return nil;
+    cv::Mat fitted;
+    const bool a4 = paperfit::FitA4(src, &fitted);
+    if (!WriteOrFail(a4 ? fitted : src, outputPath, error)) return nil;
+    return a4 ? @"a4" : @"kept";
 }
 
 + (nullable NSNumber *)inkColorMaskAtPath:(NSString *)inputPath

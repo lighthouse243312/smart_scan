@@ -10,7 +10,8 @@ import '../../state/scan_session.dart';
 import '../processing/processing_preview_screen.dart';
 import '../../widgets/language_button.dart';
 
-/// Home: scan with the camera or pick pictures from the library.
+/// Home: a blue hero with the main action (scan with the camera), the two other sources side by
+/// side under it, then the recent documents.
 class CaptureScreen extends StatelessWidget {
   const CaptureScreen({super.key});
 
@@ -26,86 +27,71 @@ class CaptureScreen extends StatelessWidget {
     final session = context.watch<ScanSession>();
     final text = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context);
-    final recent = context.watch<DocumentLibrary>().documents.take(4).toList();
+    final recent = context.watch<DocumentLibrary>().documents.take(6).toList();
     return Scaffold(
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           children: [
             Row(
               children: [
                 Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(color: AppColors.primarySoft, borderRadius: BorderRadius.circular(14)),
-                  child: const Icon(Icons.document_scanner_rounded, color: AppColors.primary),
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(gradient: AppColors.heroGradient, borderRadius: BorderRadius.circular(12)),
+                  child: const Icon(Icons.document_scanner_rounded, color: Colors.white, size: 22),
                 ),
-                const SizedBox(width: 12),
-                Text(l.appTitle, style: text.titleMedium?.copyWith(fontSize: 18)),
+                const SizedBox(width: 10),
+                Text(l.appTitle, style: text.titleLarge),
                 const Spacer(),
                 const LanguageButton(),
               ],
             ),
-            const SizedBox(height: 28),
-            Text(l.homeHeadline, style: text.headlineSmall),
-            const SizedBox(height: 8),
-            Text(
-              l.homeSubtitle,
-              style: text.bodySmall?.copyWith(fontSize: 13.5),
-            ),
-            const SizedBox(height: 28),
-            _ActionCard(
-              icon: Icons.photo_camera_rounded,
-              title: l.scanTitle,
-              subtitle: l.scanSubtitle,
-              color: AppColors.primary,
-              background: AppColors.primarySoft,
+            const SizedBox(height: 20),
+            _Hero(
               busy: session.isProcessing,
-              onTap: () => _start(context, session.capture),
+              onScan: () => _start(context, session.capture),
             ),
             const SizedBox(height: 14),
-            _ActionCard(
-              icon: Icons.photo_library_rounded,
-              title: l.libraryTitle,
-              subtitle: l.librarySubtitle,
-              color: const Color(0xFFB9775D),
-              background: AppColors.accentSoft,
-              busy: session.isProcessing,
-              onTap: () => _start(context, session.importImages),
-            ),
-            const SizedBox(height: 14),
-            _ActionCard(
-              icon: Icons.picture_as_pdf_rounded,
-              title: l.pdfTitle,
-              subtitle: l.pdfSubtitle,
-              color: AppColors.danger,
-              background: AppColors.danger.withValues(alpha: 0.1),
-              busy: session.isProcessing,
-              onTap: () => _start(context, session.importPdf),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _SourceTile(
+                      icon: Icons.photo_library_rounded,
+                      title: l.libraryTitle,
+                      subtitle: l.librarySubtitle,
+                      color: AppColors.sky,
+                      busy: session.isProcessing,
+                      onTap: () => _start(context, session.importImages),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _SourceTile(
+                      icon: Icons.picture_as_pdf_rounded,
+                      title: l.pdfTitle,
+                      subtitle: l.pdfSubtitle,
+                      color: AppColors.danger,
+                      busy: session.isProcessing,
+                      onTap: () => _start(context, session.importPdf),
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (session.lastError != null) ...[
               const SizedBox(height: 16),
               Text(session.lastError!, style: const TextStyle(color: AppColors.danger)),
             ],
-            const SizedBox(height: 32),
-            Text(l.exportTo, style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0.4)),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                _FormatChip(icon: Icons.picture_as_pdf_rounded, label: l.formatPdf),
-                const SizedBox(width: 8),
-                _FormatChip(icon: Icons.description_rounded, label: l.formatWord),
-                const SizedBox(width: 8),
-                _FormatChip(icon: Icons.image_rounded, label: l.formatPng),
-              ],
-            ),
-            if (recent.isNotEmpty) ...[
-              const SizedBox(height: 32),
+            const SizedBox(height: 24),
+            if (recent.isEmpty)
+              _HowItWorks(l: l)
+            else ...[
               Row(
                 children: [
-                  Expanded(
-                    child: Text(l.recentDocuments, style: text.titleMedium),
-                  ),
+                  Expanded(child: Text(l.recentDocuments, style: text.titleLarge)),
                   TextButton(
                     onPressed: () => HomeShell.selectTab(context, HomeShell.documentsTab),
                     child: Text(l.seeAll),
@@ -130,13 +116,86 @@ class CaptureScreen extends StatelessWidget {
   }
 }
 
-class _ActionCard extends StatelessWidget {
-  const _ActionCard({
+/// The blue card at the top: headline, what the app does, and the scan button.
+class _Hero extends StatelessWidget {
+  const _Hero({required this.busy, required this.onScan});
+
+  final bool busy;
+  final VoidCallback onScan;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final text = Theme.of(context).textTheme;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: AppColors.heroGradient,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: AppColors.blueShadow,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          // decoration: a pale page with a lime sparkle, top right
+          Positioned(
+            right: -18,
+            top: -10,
+            child: Transform.rotate(
+              angle: 0.18,
+              child: Icon(Icons.description_rounded, size: 150, color: Colors.white.withValues(alpha: 0.12)),
+            ),
+          ),
+          const Positioned(right: 22, top: 18, child: Icon(Icons.auto_awesome_rounded, color: AppColors.accent, size: 26)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
+                  child: Text(l.heroTagline, style: text.labelSmall?.copyWith(color: Colors.white, letterSpacing: 0.3)),
+                ),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.only(right: 48),
+                  child: Text(l.homeHeadline, style: text.headlineMedium?.copyWith(color: Colors.white)),
+                ),
+                const SizedBox(height: 8),
+                Text(l.homeSubtitle, style: text.bodyMedium?.copyWith(color: Colors.white.withValues(alpha: 0.86))),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: AppColors.primary,
+                      disabledBackgroundColor: Colors.white.withValues(alpha: 0.7),
+                      minimumSize: const Size.fromHeight(56),
+                    ),
+                    onPressed: busy ? null : onScan,
+                    icon: busy
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4))
+                        : const Icon(Icons.photo_camera_rounded),
+                    label: Text(l.scanTitle),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A secondary way in (photo library, PDF): coloured icon, title, one-line hint.
+class _SourceTile extends StatelessWidget {
+  const _SourceTile({
     required this.icon,
     required this.title,
     required this.subtitle,
     required this.color,
-    required this.background,
     required this.busy,
     required this.onTap,
   });
@@ -145,40 +204,31 @@ class _ActionCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final Color color;
-  final Color background;
   final bool busy;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: busy ? null : onTap,
         child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Row(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(16)),
-                child: busy
-                    ? Padding(padding: const EdgeInsets.all(16), child: CircularProgressIndicator(strokeWidth: 2.4, color: color))
-                    : Icon(icon, color: color, size: 28),
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+                child: Icon(icon, color: color, size: 24),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+              const SizedBox(height: 12),
+              Text(title, style: text.titleMedium?.copyWith(fontSize: 15)),
+              const SizedBox(height: 2),
+              Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodySmall),
             ],
           ),
         ),
@@ -187,28 +237,39 @@ class _ActionCard extends StatelessWidget {
   }
 }
 
-class _FormatChip extends StatelessWidget {
-  const _FormatChip({required this.icon, required this.label});
+/// Shown instead of the recent documents before the first scan: the three steps.
+class _HowItWorks extends StatelessWidget {
+  const _HowItWorks({required this.l});
 
-  final IconData icon;
-  final String label;
+  final AppLocalizations l;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.line),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 16, color: AppColors.muted),
-          const SizedBox(width: 6),
-          Text(label, style: const TextStyle(fontSize: 13, color: AppColors.ink)),
-        ],
+    final items = [
+      (Icons.photo_camera_rounded, l.stepCapture, AppColors.primary),
+      (Icons.wb_sunny_rounded, l.processTitle, AppColors.sky),
+      (Icons.auto_fix_high_rounded, l.eraseHandwriting, AppColors.danger),
+      (Icons.ios_share_rounded, l.exportTitle, AppColors.success),
+    ];
+    final text = Theme.of(context).textTheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: [
+            for (final (i, item) in items.indexed)
+              ListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(color: item.$3.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                  child: Icon(item.$1, color: item.$3, size: 22),
+                ),
+                title: Text(item.$2, style: text.titleMedium?.copyWith(fontSize: 15)),
+                trailing: Text('${i + 1}', style: text.titleMedium?.copyWith(color: AppColors.line)),
+              ),
+          ],
+        ),
       ),
     );
   }

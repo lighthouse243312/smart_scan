@@ -559,3 +559,25 @@ Xoá (`MultiPassEraser.eraseAtSize`): MaskEraser → các pass lặp → `PrintG
 - 67 pages, pl9: recall 97.62874, precision 94.53414, print kept 99.343483 (print erased 66589 -> 66491).
   - Only c01_2 is +37 px: the "o" of a handwritten "Long" labelled as print (label error).
 - APK SmartScan-20261031.apk.
+
+## Addendum 2026-12-04: page filters + A4 fit
+- Whitening is stronger on both platforms (ShadowRemover.kt / Whiten.hpp, kept in step): shading
+  floor = min(0.25, median + 5 MAD) (was 0.2 / 4 MAD), ink deepened with brightness^1.5, unsharp
+  amount 0.8 (was 0.5). Detection still reads the original page, so masks/eval are unaffected.
+- `removeShadow` takes `filter`: "bright" (default), "gray", "bw" (Otsu with an 18-level soft ramp).
+  Dart `PageFilter` (lib/core/models/page_filter.dart) adds `original` (no native call).
+  ScanSession.filter is remembered in SharedPreferences ("page_filter"); ScanPage.cleanFilter
+  records what a page was processed with; `needsProcessing` re-processes pages with another filter.
+  Filter chips sit on the processing screen above the page strip.
+- New `fitPaper` (PaperFit.kt / PaperFit.hpp): a page within 8% of A4 proportions is resized to
+  exactly A4 (long side kept). Applied to scanner captures and library imports before they become
+  the page's original; PDF pages are left alone.
+
+## Addendum 2026-12-04 (2): LoneLetters + solid dark fills
+- `LoneLetters.kt` (Android only; runs after PrintTips): a lone print-labelled letter, no printed twin, tinted like the page's pen → handwriting. Case: 6.3.pdf page 1, "E" in dark purple pen (chroma 6.4 vs print 2.0) kept as print; the model's call flips with the straighten step. Harness flag `-e lone 0`.
+- Eval batch3 lone0 vs lone1: TOTAL unchanged (97.63/94.53/99.343); 5 pieces flipped, all real pen (c03_3 and c06_3 drop by 0.003-0.007 because of their labels).
+- Still left on that page: "D" (black pen, chroma 2.8) and part of "A".
+- Whiten: solid dark fills (black notices with white text) protected like pictures (SOLID_DARK 0.45, at least 2 text heights wide and tall). Before, they turned into coloured noise. Android + iOS Whiten.hpp.
+- Harness: `-e asapp 1` = straighten + whiten first, as the app does for imported pages.
+- iOS port of LoneLetters still to do (together with PenLetters/PrintTips/...).
+- APK: SmartScan-20261204-3.apk (installed; the harness must be reinstalled before using it).

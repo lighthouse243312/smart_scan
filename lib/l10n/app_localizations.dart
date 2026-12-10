@@ -316,6 +316,48 @@ abstract class AppLocalizations {
   /// **'Processed'**
   String get processed;
 
+  /// No description provided for @filterOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get filterOriginal;
+
+  /// No description provided for @filterBright.
+  ///
+  /// In en, this message translates to:
+  /// **'Bright'**
+  String get filterBright;
+
+  /// No description provided for @filterGray.
+  ///
+  /// In en, this message translates to:
+  /// **'Grey'**
+  String get filterGray;
+
+  /// No description provided for @filterBw.
+  ///
+  /// In en, this message translates to:
+  /// **'B&W'**
+  String get filterBw;
+
+  /// No description provided for @heroTagline.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan · Clean · Reuse'**
+  String get heroTagline;
+
+  /// No description provided for @addPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Add page'**
+  String get addPage;
+
+  /// No description provided for @tune.
+  ///
+  /// In en, this message translates to:
+  /// **'Tune'**
+  String get tune;
+
   /// No description provided for @exportNow.
   ///
   /// In en, this message translates to:

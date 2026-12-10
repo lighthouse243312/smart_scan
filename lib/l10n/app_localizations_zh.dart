@@ -121,6 +121,27 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processed => '已处理';
 
   @override
+  String get filterOriginal => '原图';
+
+  @override
+  String get filterBright => '亮白';
+
+  @override
+  String get filterGray => '灰度';
+
+  @override
+  String get filterBw => '黑白';
+
+  @override
+  String get heroTagline => '扫描 · 清理 · 再利用';
+
+  @override
+  String get addPage => '添加页面';
+
+  @override
+  String get tune => '调整';
+
+  @override
   String get exportNow => '立即导出';
 
   @override

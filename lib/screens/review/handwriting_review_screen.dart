@@ -12,6 +12,7 @@ import '../../l10n/app_localizations.dart';
 import '../../services/export_service.dart';
 import '../../state/scan_session.dart';
 import '../../widgets/page_strip.dart';
+import '../../widgets/step_progress_indicator.dart';
 import '../export/export_screen.dart';
 
 enum _BrushMode { none, add, keep }
@@ -97,61 +98,53 @@ class _HandwritingReviewScreenState extends State<HandwritingReviewScreen> {
             ? const SizedBox.shrink()
             : Column(
                 children: [
-                  const SizedBox(height: 8),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: SegmentedButton<HandwritingMethod>(
-                      segments: [
-                        ButtonSegment(
-                          value: HandwritingMethod.inkColor,
-                          label: Text(l.methodInk),
-                          icon: const Icon(Icons.palette_outlined),
+                  const StepProgressIndicator(currentStep: ScanStep.review),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: AppColors.line),
+                          boxShadow: AppColors.liftShadow,
                         ),
-                        ButtonSegment(
-                          value: HandwritingMethod.segmentation,
-                          label: Text(l.methodAi),
-                          icon: const Icon(Icons.auto_awesome_outlined),
+                        clipBehavior: Clip.antiAlias,
+                        child: FutureBuilder<ui.Image>(
+                          future: _decodeFuture,
+                          builder: (context, snapshot) {
+                            if (!snapshot.hasData) {
+                              return const Center(child: CircularProgressIndicator());
+                            }
+                            return _buildCanvas(context, session, snapshot.data!);
+                          },
                         ),
-                      ],
-                      selected: {session.method},
-                      onSelectionChanged: session.isProcessing ? null : (s) => session.updateDetection(method: s.first),
+                      ),
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(l.sensitivity, style: const TextStyle(fontSize: 13)),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            page.maskCoverage > 0 ? Icons.info_outline_rounded : Icons.search_off_rounded,
+                            size: 16,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         Expanded(
-                          child: Slider(
-                            value: _pendingSensitivity ?? session.sensitivity,
-                            onChanged: session.isProcessing ? null : (v) => setState(() => _pendingSensitivity = v),
-                            onChangeEnd: (v) async {
-                              await session.updateDetection(sensitivity: v);
-                              if (mounted) setState(() => _pendingSensitivity = null);
-                            },
+                          child: Text(
+                            _hintText(l, session.method, page.maskCoverage),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text(
-                      _hintText(l, session.method, page.maskCoverage),
-                      style: const TextStyle(fontSize: 13, color: Colors.grey),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: FutureBuilder<ui.Image>(
-                      future: _decodeFuture,
-                      builder: (context, snapshot) {
-                        if (!snapshot.hasData) {
-                          return const Center(child: CircularProgressIndicator());
-                        }
-                        return _buildCanvas(context, session, snapshot.data!);
-                      },
                     ),
                   ),
                   if (session.lastError != null)
@@ -167,64 +160,161 @@ class _HandwritingReviewScreenState extends State<HandwritingReviewScreen> {
                       onSelect: session.isProcessing ? (_) {} : session.selectPage,
                     ),
                   ],
+                  // brush modes, and the detection settings behind "Tune"
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: SegmentedButton<_BrushMode>(
-                      segments: [
-                        ButtonSegment(
-                          value: _BrushMode.none,
-                          label: Text(l.brushView),
-                          icon: const Icon(Icons.pan_tool_outlined),
-                        ),
-                        ButtonSegment(value: _BrushMode.add, label: Text(l.brushAdd), icon: const Icon(Icons.brush)),
-                        ButtonSegment(
-                          value: _BrushMode.keep,
-                          label: Text(l.brushKeep),
-                          icon: const Icon(Icons.cleaning_services_outlined),
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: Row(
+                      children: [
+                        for (final (mode, icon, label) in [
+                          (_BrushMode.none, Icons.pan_tool_outlined, l.brushView),
+                          (_BrushMode.add, Icons.brush_rounded, l.brushAdd),
+                          (_BrushMode.keep, Icons.cleaning_services_outlined, l.brushKeep),
+                        ]) ...[
+                          Expanded(
+                            child: _ModeButton(
+                              icon: icon,
+                              label: label,
+                              selected: _brushMode == mode,
+                              color: mode == _BrushMode.add ? AppColors.danger : AppColors.primary,
+                              onTap: () => setState(() => _brushMode = mode),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: _ModeButton(
+                            icon: Icons.tune_rounded,
+                            label: l.tune,
+                            selected: false,
+                            color: AppColors.primary,
+                            onTap: session.isProcessing ? null : () => _showTuning(context),
+                          ),
                         ),
                       ],
-                      selected: {_brushMode},
-                      onSelectionChanged: (s) => setState(() => _brushMode = s.first),
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 2,
-                          child: OutlinedButton(
-                            onPressed: session.isProcessing ? null : () => _toExport(context, session),
-                            child: Text(l.skip),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    child: SafeArea(
+                      top: false,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: OutlinedButton(
+                              onPressed: session.isProcessing ? null : () => _toExport(context, session),
+                              child: Text(l.skip),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          flex: 3,
-                          child: FilledButton.icon(
-                            onPressed: session.isProcessing || !session.hasHandwriting
-                                ? null
-                                : () async {
-                                    await session.eraseHandwriting();
-                                    if (context.mounted && session.lastError == null) await _toExport(context, session);
-                                  },
-                            icon: session.isProcessing
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                  )
-                                : const Icon(Icons.auto_fix_high_rounded),
-                            label: Text(session.pages.length > 1 ? l.eraseAllPages : l.eraseHandwriting),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 3,
+                            child: FilledButton.icon(
+                              onPressed: session.isProcessing || !session.hasHandwriting
+                                  ? null
+                                  : () async {
+                                      await session.eraseHandwriting();
+                                      if (context.mounted && session.lastError == null) await _toExport(context, session);
+                                    },
+                              icon: session.isProcessing
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Icon(Icons.auto_fix_high_rounded),
+                              label: Text(
+                                session.pages.length > 1 ? l.eraseAllPages : l.eraseHandwriting,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
       ),
     );
+  }
+
+  /// Detection method and sensitivity, in a bottom sheet: a change detects the page again.
+  Future<void> _showTuning(BuildContext context) async {
+    final l = AppLocalizations.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => ChangeNotifierProvider.value(
+        value: context.read<ScanSession>(),
+        child: Consumer<ScanSession>(
+          builder: (context, session, _) => StatefulBuilder(
+            builder: (context, setSheet) => SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l.tune, style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<HandwritingMethod>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(
+                            value: HandwritingMethod.inkColor,
+                            label: Text(l.methodInk),
+                            icon: const Icon(Icons.palette_outlined),
+                          ),
+                          ButtonSegment(
+                            value: HandwritingMethod.segmentation,
+                            label: Text(l.methodAi),
+                            icon: const Icon(Icons.auto_awesome_outlined),
+                          ),
+                        ],
+                        selected: {session.method},
+                        onSelectionChanged: session.isProcessing ? null : (s) => session.updateDetection(method: s.first),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Text(l.sensitivity, style: Theme.of(context).textTheme.titleMedium),
+                        const Spacer(),
+                        if (session.isProcessing)
+                          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        else
+                          Text(
+                            '${((_pendingSensitivity ?? session.sensitivity) * 100).round()}%',
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(color: AppColors.primary),
+                          ),
+                      ],
+                    ),
+                    Slider(
+                      value: _pendingSensitivity ?? session.sensitivity,
+                      onChanged: session.isProcessing ? null : (v) => setSheet(() => _pendingSensitivity = v),
+                      onChangeEnd: (v) async {
+                        await session.updateDetection(sensitivity: v);
+                        _pendingSensitivity = null;
+                        if (context.mounted) setSheet(() {});
+                      },
+                    ),
+                    Text(
+                      _hintText(l, session.method, session.currentPage?.maskCoverage ?? 0),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   /// The other pages are whitened first, so the export never mixes raw captures in.
@@ -347,6 +437,54 @@ class _HandwritingReviewScreenState extends State<HandwritingReviewScreen> {
     } finally {
       if (mounted) setState(() => _savingOriginalImage = false);
     }
+  }
+}
+
+/// One of the tool buttons under the page (brush modes, tune).
+class _ModeButton extends StatelessWidget {
+  const _ModeButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? color : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: selected ? color : AppColors.line),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 20, color: selected ? Colors.white : color),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(color: selected ? Colors.white : AppColors.ink),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

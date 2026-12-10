@@ -126,6 +126,27 @@ class AppLocalizationsFr extends AppLocalizations {
   String get processed => 'Traité';
 
   @override
+  String get filterOriginal => 'Original';
+
+  @override
+  String get filterBright => 'Lumineux';
+
+  @override
+  String get filterGray => 'Gris';
+
+  @override
+  String get filterBw => 'N&B';
+
+  @override
+  String get heroTagline => 'Scanner · Nettoyer · Réutiliser';
+
+  @override
+  String get addPage => 'Ajouter';
+
+  @override
+  String get tune => 'Réglages';
+
+  @override
   String get exportNow => 'Exporter maintenant';
 
   @override
