@@ -62,3 +62,6 @@ app.*.map.json
 /ml/real/pseudo/
 /ml/preview/
 /ml/*_ckpt.pt
+
+# Built APKs: over GitHub's 100 MB limit, share them outside git
+*.apk
