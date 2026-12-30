@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -16,7 +17,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   debugPrint('FCM background message: ${message.messageId}');
 }
 
-/// Firebase start-up: core, Crashlytics, Cloud Messaging and the per-device user log.
+/// Firebase start-up: core, Crashlytics, Analytics, Cloud Messaging and the per-device user log.
 class FirebaseSetup {
   FirebaseSetup._();
 
@@ -37,6 +38,9 @@ class FirebaseSetup {
         FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
         return true;
       };
+
+      // App opens, sessions and device info only; nothing about the documents.
+      await FirebaseAnalytics.instance.setAnalyticsCollectionEnabled(!kDebugMode);
 
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
       _ready = true;
